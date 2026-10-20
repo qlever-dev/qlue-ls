@@ -68,19 +68,33 @@ pub(super) fn diagnostics(
 
 /// The names of the variables `filter` can see.
 fn visible_variables(filter: &Filter) -> HashSet<String> {
+    let Some(group) = enclosing_group(filter) else {
+        return HashSet::new();
+    };
+    group
+        .children()
+        .flat_map(bound_variables)
+        .chain(outer_variables(&group))
+        .map(|var| var.var_name())
+        .collect()
+}
+
+/// The `GroupGraphPatternSub` of the group `filter` is in.
+pub(super) fn enclosing_group(filter: &Filter) -> Option<SyntaxNode> {
     // INFO: The FILTER is wrapped in a `GraphPatternNotTriples`, whose parent is the
     // `GroupGraphPatternSub` of the enclosing group.
-    let Some(group) = filter
+    filter
         .syntax()
         .parent()
         .and_then(|pattern| pattern.parent())
         .filter(|group| group.kind() == SyntaxKind::GroupGraphPatternSub)
-    else {
-        return HashSet::new();
-    };
-    let group_variables = group.children().flat_map(bound_variables);
+}
+
+/// The variables from outside of `group` that the filters of `group` can see:
+/// the variables bound before an `OPTIONAL` and the graph variable of `GRAPH`.
+pub(super) fn outer_variables(group: &SyntaxNode) -> Vec<Var> {
     // INFO: GraphPatternNotTriples > (OptionalGraphPattern | GraphGraphPattern) > GroupGraphPattern > GroupGraphPatternSub
-    let outer_variables: Vec<Var> = match group.parent().and_then(|ggp| ggp.parent()) {
+    match group.parent().and_then(|ggp| ggp.parent()) {
         Some(optional) if optional.kind() == SyntaxKind::OptionalGraphPattern => successors(
             optional.parent().and_then(|pattern| pattern.prev_sibling()),
             |node| node.prev_sibling(),
@@ -95,14 +109,10 @@ fn visible_variables(filter: &Filter) -> HashSet<String> {
             .into_iter()
             .collect(),
         _ => Vec::new(),
-    };
-    group_variables
-        .chain(outer_variables)
-        .map(|var| var.var_name())
-        .collect()
+    }
 }
 
-fn inside_exists(node: &SyntaxNode) -> bool {
+pub(super) fn inside_exists(node: &SyntaxNode) -> bool {
     node.ancestors().any(|ancestor| {
         matches!(
             ancestor.kind(),

@@ -279,6 +279,50 @@ SELECT ?city ?population WHERE {
     }
     ```
 
+### FILTER defeats OPTIONAL { #filter-defeats-optional }
+
+`filter-defeats-optional`
+
+A `FILTER` uses a variable that only an `OPTIONAL` binds, and removes every result where it is unbound.
+The `OPTIONAL` then behaves like a required pattern.
+This is a heuristic, the query may be intentional.
+
+```sparql
+SELECT ?city ?population WHERE {
+  ?city <located-in> ?country
+  OPTIONAL { ?city <population> ?population }
+  FILTER(?population > 1000000)
+#        ^^^^^^^^^^^
+}
+```
+
+**Fix:** to keep the results without a (matching) population, move the `FILTER` into the `OPTIONAL`
+
+```sparql
+SELECT ?city ?population WHERE {
+  ?city <located-in> ?country
+  OPTIONAL { ?city <population> ?population FILTER(?population > 1000000) }
+}
+```
+
+or, to keep only the results that match, drop the `OPTIONAL`.
+
+```sparql
+SELECT ?city ?population WHERE {
+  ?city <located-in> ?country
+  ?city <population> ?population
+  FILTER(?population > 1000000)
+}
+```
+
+!!! note
+
+    A `FILTER` that handles unbound variables, with `BOUND`, `COALESCE`, `IF` or `||`, is not reported:
+
+    ```sparql
+    FILTER(!BOUND(?population) || ?population > 1000000)
+    ```
+
 ### Unbound SELECT variable { #unbound-select-var }
 
 `unbound-select-var`

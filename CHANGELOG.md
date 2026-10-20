@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - new error for rows of a `VALUES` block that have more or fewer values than
   the block has variables, for example `(1)` in `VALUES (?x ?y) { (1) }`.
   QLever rejects such queries.
+- new warning for a `FILTER` that removes every result where a variable bound
+  only by an `OPTIONAL` is unbound, which makes the `OPTIONAL` effectively
+  required. For example `FILTER(?age > 18)` after `OPTIONAL { ?person ex:age ?age }`.
+  Filters that handle unbound variables with `BOUND`, `COALESCE`, `IF` or `||`
+  are not reported.
 
 ### Fixed
 
