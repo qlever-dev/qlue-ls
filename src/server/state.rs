@@ -28,12 +28,13 @@
 
 use crate::server::configuration::{BackendConfiguration, RequestMethod};
 
+use super::common::get_timestamp_ms;
 use super::lsp::{
     TextDocumentContentChangeEvent,
     errors::{ErrorCode, LSPError},
     textdocument::TextDocumentItem,
 };
-use curies::{Converter, Record};
+use super::uri_converter::Converter;
 use ll_sparql_parser::{SyntaxNode, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -127,46 +128,9 @@ impl ServerState {
             .unwrap_or(RequestMethod::GET)
     }
 
-    pub fn load_prefix_map(
-        &mut self,
-        backend: String,
-        map: &HashMap<String, String>,
-    ) -> Result<(), LSPError> {
-        let mut converter = Converter::default();
-        for (prefix, uri_prefix) in map {
-            // NOTE: `add_prefix` errors on a duplicate prefix *or* a duplicate uri_prefix.
-            //       Instead of failing, overwrite the conflicting record.
-            if converter.add_prefix(prefix, uri_prefix).is_err() {
-                // INFO: `update_record` matches by prefix, so it only handles the
-                //       duplicate-prefix case. If that fails, the uri_prefix was the
-                //       conflict: register `prefix` as a synonym on the existing record.
-                let result = converter
-                    .update_record(Record::new(prefix, uri_prefix))
-                    .inspect(|()| {
-                        tracing::warn!(
-                            "Prefix \"{prefix}\" is already registered, overwriting it with \"{uri_prefix}\""
-                        )
-                    })
-                    .or_else(|_| {
-                        let mut record = converter.find_by_uri_prefix(uri_prefix)?.as_ref().clone();
-                        tracing::warn!(
-                            "URI prefix \"{uri_prefix}\" is already registered to prefix \"{}\", adding \"{prefix}\" as a synonym",
-                            record.prefix
-                        );
-                        record.prefix_synonyms.insert(prefix.clone());
-                        converter.update_record(record)
-                    });
-                if let Err(err) = result {
-                    tracing::error!("Could not load prefix \"{prefix}\"\n{}", err);
-                    return Err(LSPError::new(
-                        ErrorCode::InvalidParams,
-                        &format!("Could not load prefix map:\n\"{}\"", err),
-                    ));
-                }
-            }
-        }
-        self.uri_converter.insert(backend, converter);
-        Ok(())
+    pub fn load_prefix_map(&mut self, backend: String, map: &HashMap<String, String>) {
+        self.uri_converter
+            .insert(backend, Converter::from_prefix_map(map));
     }
 
     pub fn get_backend(&self, backend_name: &str) -> Option<&BackendConfiguration> {
@@ -259,25 +223,4 @@ impl ServerState {
 pub struct TimedParseResult {
     pub tree: SyntaxNode,
     pub parse_time_ms: f64,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn get_timestamp_ms() -> f64 {
-    use std::time::SystemTime;
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .expect("system time should be after epoch")
-        .as_secs_f64()
-        * 1000.0
-}
-
-#[cfg(target_arch = "wasm32")]
-fn get_timestamp_ms() -> f64 {
-    use wasm_bindgen::JsCast;
-    use web_sys::WorkerGlobalScope;
-    let worker_global: WorkerGlobalScope = js_sys::global().unchecked_into();
-    worker_global
-        .performance()
-        .expect("performance should be available")
-        .now()
 }

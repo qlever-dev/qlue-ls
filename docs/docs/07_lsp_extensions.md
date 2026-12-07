@@ -18,7 +18,7 @@ for completions, hover information, and query execution.
 
 Register a SPARQL endpoint with the language server.
 
-*Notification*:
+*Request*:
 
 - method: `qlueLs/addBackend`
 - params: `AddBackendParams` defined as follows:
@@ -36,6 +36,11 @@ interface AddBackendParams {
     additionalData?: any;
 }
 ```
+
+*Response*:
+
+- result: `null`
+- error: present when the backend configuration could not be loaded
 
 ### :mag: getBackend
 
@@ -170,11 +175,23 @@ Update server settings at runtime.
 *Notification*:
 
 - method: `qlueLs/changeSettings`
-- params: `Settings`
+- params: a partial `Settings` object
 
-!!! warning
+The provided values are merged into the current settings: every key that is
+present overrides the current value, every key that is omitted keeps it. Only
+the settings that actually change have to be sent.
 
-    This replaces all current settings with the provided values.
+```json
+{ "format": { "alignPredicates": false } }
+```
+
+Objects are merged recursively, all other values — including arrays — are
+replaced. To empty a list, send an empty array; to unset an optional section,
+send `null`:
+
+```json
+{ "replacements": null }
+```
 
 ## Query Execution
 
@@ -373,3 +390,44 @@ interface IdentifyOperationTypeResult {
 
 type OperationType = "Query" | "Update" | "Unknown";
 ```
+
+## Diagnostics
+
+### :stopwatch: completionQuery
+
+Report a completion query that was just rendered and (attempted to be) executed.
+Purely diagnostic: it lets the client show the rendered query, its result size
+and its failure reason while a completion template is being edited.
+
+!!! note
+
+    This is a server-to-client notification, only available in WASM builds.
+    It is sent for every completion query, including those that fail to render.
+
+*Notification* (server to client):
+
+- method: `qlueLs/completionQuery`
+- params: `CompletionQueryParams` defined as follows:
+
+```ts
+interface CompletionQueryParams {
+    requestId: number | string;  // Id of the `textDocument/completion` request
+    template: string;      // Template name, as registered in tera: `{backend}-{template}`
+    query: string;         // The rendered query. Empty if rendering the template failed
+    url: string;           // The endpoint the query was sent to
+    durationMs: number;
+    resultCount?: number;  // Number of bindings returned, before search-term filtering
+    error?: string;        // Present when rendering or executing the query failed
+}
+```
+
+Exactly one of `resultCount` and `error` is present.
+
+Notifications are correlated by `requestId`, not one per completion request:
+
+- A location can dispatch several templates for one request — predicate completions
+  race a context-sensitive and a context-insensitive query, and only the first
+  result to arrive reaches the client. Both are reported, under the same
+  `requestId`, and the losing one may arrive after the completion response.
+- Locations that are answered without a backend (keywords, variables, aggregates)
+  send no notification at all.

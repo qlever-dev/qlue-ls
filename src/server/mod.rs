@@ -34,6 +34,7 @@ mod lsp;
 mod sparql_operations;
 mod state;
 mod tools;
+mod uri_converter;
 
 pub(crate) mod message_handler;
 
@@ -138,8 +139,8 @@ impl Server {
         let converter = backend_name
             .and_then(|name| self.state.get_converter(name))
             .or(self.state.get_default_converter())?;
-        let record = converter.find_by_uri(uri).ok()?;
-        let curie = converter.compress(uri).ok()?;
+        let record = converter.find_by_uri(uri)?;
+        let curie = converter.compress(uri)?;
         Some((record.prefix.clone(), record.uri_prefix.clone(), curie))
     }
 
@@ -154,11 +155,13 @@ impl Server {
                 .add_raw_template(&format!("{}-{}", &backend_name, &key), &value)
                 .map_err(|err| {
                     tracing::error!("{}", err);
+                    // INFO: tera v2 renders a source-annotated report via `Display`,
+                    // pass it on so the user can see *why* the template is invalid.
                     LSPError::new(
                         ErrorCode::InvalidParams,
                         &format!(
-                            "Could not load template: {} of backend {}",
-                            &key, &backend_name
+                            "Could not load template: {} of backend {}\n{}",
+                            &key, &backend_name, err
                         ),
                     )
                 })?;

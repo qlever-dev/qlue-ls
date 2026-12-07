@@ -257,8 +257,8 @@ impl TestClient {
     // ========== Custom Extension Methods (qlueLs/*) ==========
 
     /// Add a SPARQL backend.
-    pub async fn add_backend(&self, name: &str, url: &str, default: bool) {
-        self.send_notification(
+    pub async fn add_backend(&self, name: &str, url: &str, default: bool) -> u32 {
+        self.send_request(
             "qlueLs/addBackend",
             json!({
                 "service": {
@@ -269,12 +269,12 @@ impl TestClient {
                 "prefixMap": {}
             }),
         )
-        .await;
+        .await
     }
 
     /// Add a backend with custom configuration.
-    pub async fn add_backend_with(&self, config: Value) {
-        self.send_notification("qlueLs/addBackend", config).await;
+    pub async fn add_backend_with(&self, config: Value) -> u32 {
+        self.send_request("qlueLs/addBackend", config).await
     }
 
     /// Get current backend information.
@@ -295,8 +295,8 @@ impl TestClient {
 
     /// Change server settings.
     ///
-    /// NOTE: This replaces all settings, so you must provide a complete Settings object.
-    /// All fields except `auto_line_break` require values (format, completion, etc.).
+    /// NOTE: The given values are merged into the current settings, so only the
+    /// keys that should change have to be provided.
     pub async fn change_settings(&self, settings: Value) {
         self.send_notification("qlueLs/changeSettings", settings)
             .await;

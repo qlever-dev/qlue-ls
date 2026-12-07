@@ -1,6 +1,6 @@
 [package]
 name = "ll-sparql-parser"
-version = "3.3.1"
+version = "3.7.0"
 edition = "2021"
 authors = ["Ioannis Nezis <ioannis@nezis.de>"]
 description = "A resilient LL parser for SPARQL 1.2"
@@ -18,11 +18,11 @@ insta = "1.48.0"
 
 [dependencies]
 logos = "0.16.0"
-rowan = "0.16.1"
+rowan = "0.17.0"
 
 [build-dependencies]
-prettyplease = "0.2.29"
+prettyplease = "0.3.0"
 proc-macro2 = "1.0.93"
 quote = "1.0.38"
-syn = "2.0.98"
+syn = "3.0.0"
 ungrammar = "1.16.1"

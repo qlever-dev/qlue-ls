@@ -6,7 +6,7 @@ mod harness;
 
 use harness::TestClient;
 use harness::runtime::run_lsp_test;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Helper to extract completion labels from a completion response
 fn get_completion_labels(response: &Value) -> Vec<String> {
@@ -865,5 +865,647 @@ fn test_group_condition_no_keyword_completions() {
                 get_completion_labels(&response)
             );
         }
+    });
+}
+
+// NOTE: object variable completion replacements
+//
+// In object position the predicate's local name is offered as a variable name,
+// after the configured `replacements.objectVariable` regexes and the built in
+// snake_case conversion have been applied.
+// See `Replacements::apply_object_variable` and `to_sparql_variable`.
+
+/// Settings payload for `qlueLs/changeSettings` with the given replacements.
+///
+/// INFO: `changeSettings` merges, so only the changed key has to be sent.
+fn settings_with_replacements(replacements: Value) -> Value {
+    json!({ "replacements": replacements })
+}
+
+#[test]
+fn test_object_variable_completion_applies_default_has_replacement() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                //                     0123456789012345678901234567890123456
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 35).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // "hasAuthor" -> "Author" -> "?author"
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should suggest ?author for predicate wdt:hasAuthor, got: {:?}",
+            labels
+        );
+        // The subject is a variable, so the combined name is offered too.
+        assert!(
+            labels.contains(&"?s_author".to_string()),
+            "Should suggest ?s_author for subject ?s, got: {:?}",
+            labels
+        );
+        assert!(
+            !labels.contains(&"?hasAuthor".to_string()),
+            "Should NOT suggest the unreplaced ?hasAuthor, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_splits_camel_case_into_snake_case() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?person wdt:hasBirthDate ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 43).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // "hasBirthDate" -> "Birth_Date" -> "?birth_date"
+        assert!(
+            labels.contains(&"?birth_date".to_string()),
+            "Should suggest ?birth_date for predicate wdt:hasBirthDate, got: {:?}",
+            labels
+        );
+        assert!(
+            labels.contains(&"?person_birth_date".to_string()),
+            "Should suggest ?person_birth_date for subject ?person, got: {:?}",
+            labels
+        );
+        assert!(
+            !labels.contains(&"?birthdate".to_string()),
+            "Should NOT suggest the glued ?birthdate, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_applies_default_ed_by_replacement() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:authoredBy ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 36).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // "authoredBy" -> "author" -> "?author"
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should suggest ?author for predicate wdt:authoredBy, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_unmatched_predicate_is_lowercased_only() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:Author ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 32).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // No replacement matches, only the snake_case conversion applies.
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should suggest ?author for predicate wdt:Author, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_triggered_by_question_mark() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        // The "?" trigger character reaches the same code path.
+        let id = client
+            .complete_triggered("file:///test.sparql", 1, 35, "?")
+            .await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should suggest ?author on \"?\" trigger, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_uses_custom_replacements() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .change_settings(settings_with_replacements(json!({
+                "objectVariable": [
+                    { "pattern": r"^has(\w+)", "replacement": "my$1" }
+                ]
+            })))
+            .await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 35).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // "hasAuthor" -> "myAuthor" -> "?myauthor"
+        assert!(
+            labels.contains(&"?myauthor".to_string()),
+            "Should apply the configured replacement, got: {:?}",
+            labels
+        );
+        assert!(
+            !labels.contains(&"?author".to_string()),
+            "Should NOT apply the default replacements once overridden, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_with_empty_replacements_keeps_local_name() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .change_settings(settings_with_replacements(json!({
+                "objectVariable": []
+            })))
+            .await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 35).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // Only the built in snake_case conversion remains.
+        assert!(
+            labels.contains(&"?hasauthor".to_string()),
+            "Should fall back to the plain local name, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_keeps_replacements_on_unrelated_settings_change() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        // NOTE: `changeSettings` merges, so a change that does not mention
+        // `replacements` leaves the defaults in place.
+        client
+            .change_settings(json!({ "format": { "alignPredicates": false } }))
+            .await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 35).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should still apply the default replacements, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_survives_an_invalid_replacement_pattern() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        // WARNING: this used to panic on the next completion request.
+        client
+            .change_settings(settings_with_replacements(json!({
+                "objectVariable": [{ "pattern": "([unclosed", "replacement": "" }]
+            })))
+            .await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 35).await;
+        let response = client
+            .get_response(id)
+            .expect("Should still receive completion response");
+        let labels = get_completion_labels(&response);
+
+        // The rejected change left the previous settings in place.
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should keep the previous replacements, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_with_replacements_disabled() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        // INFO: an explicit null is how replacements are turned off, an omitted
+        // key would be kept at its current value.
+        client
+            .change_settings(json!({ "replacements": null }))
+            .await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 35).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        assert!(
+            labels.contains(&"?hasauthor".to_string()),
+            "Should suggest the unreplaced local name, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_with_non_variable_subject() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { <http://a> wdt:hasAuthor ? }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 43).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should suggest ?author, got: {:?}",
+            labels
+        );
+        // No subject variable, so no combined "?subject_object" suggestion.
+        assert!(
+            labels.iter().all(|label| !label.ends_with("_author")),
+            "Should NOT suggest a combined variable without a subject variable, got: {:?}",
+            labels
+        );
+    });
+}
+
+#[test]
+fn test_object_variable_completion_in_blank_node() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+
+        client
+            .open_document(
+                "file:///test.sparql",
+                "PREFIX wdt: <http://x/>\nSELECT * WHERE { ?s wdt:p [ wdt:hasAuthor ? ] }",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 1, 43).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+        let labels = get_completion_labels(&response);
+
+        assert!(
+            labels.contains(&"?author".to_string()),
+            "Should suggest ?author inside a blank node, got: {:?}",
+            labels
+        );
+    });
+}
+
+/// A partially typed multi word keyword keeps offering that keyword.
+///
+/// The first word lexes as its own keyword token, so once a space follows it
+/// the anchor parks on GROUP and the only continuation is BY. The location has
+/// to stay SolutionModifier for the keyword to still be suggested.
+#[test]
+fn test_completion_partial_multi_word_keyword() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+        //                                       0123456789
+        let document = "SELECT * WHERE {\n  ?a ?b ?c .\n}\nGROUP B";
+        client.open_document("file:///test.sparql", document).await;
+
+        let id = client.complete("file:///test.sparql", 3, 7).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+
+        assert!(
+            has_completion_label(&response, "GROUP BY"),
+            "Should suggest GROUP BY for 'GROUP B', got: {:?}",
+            get_completion_labels(&response)
+        );
+        assert!(
+            !has_completion_label(&response, "LIMIT"),
+            "Should NOT suggest LIMIT for 'GROUP B'"
+        );
+
+        // The edit has to span the whole term, so accepting it does not leave
+        // the "GROUP B" the user already typed behind.
+        let range = &response["result"]["items"][0]["textEdit"]["range"];
+        assert_eq!(range["start"], json!({"line": 3, "character": 0}));
+        assert_eq!(range["end"], json!({"line": 3, "character": 7}));
+    });
+}
+
+// ── Insert text format (#368) ─────────────────────────────────────
+
+/// Initialize like Eglot: no `snippetSupport` and no `completionList.itemDefaults`.
+async fn initialize_without_snippet_support(client: &TestClient) {
+    client
+        .initialize_with(json!({
+            "processId": null,
+            "capabilities": {
+                "textDocument": {
+                    "completion": {
+                        "completionItem": {
+                            "snippetSupport": false
+                        }
+                    }
+                }
+            },
+            "rootUri": "file:///test"
+        }))
+        .await;
+}
+
+/// Initialize like VS Code: snippets and `itemDefaults.insertTextFormat` supported.
+async fn initialize_with_item_defaults(client: &TestClient, snippet_support: bool) {
+    client
+        .initialize_with(json!({
+            "processId": null,
+            "capabilities": {
+                "textDocument": {
+                    "completion": {
+                        "completionItem": {
+                            "snippetSupport": snippet_support
+                        },
+                        "completionList": {
+                            "itemDefaults": ["insertTextFormat"]
+                        }
+                    }
+                }
+            },
+            "rootUri": "file:///test"
+        }))
+        .await;
+}
+
+/// The text an item inserts, from `textEdit` or `insertText`.
+fn inserted_text(item: &Value) -> &str {
+    item["textEdit"]["newText"]
+        .as_str()
+        .or(item["insertText"].as_str())
+        .unwrap_or_default()
+}
+
+#[test]
+fn test_start_completions_set_insert_text_format_on_each_item() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        client.initialize().await;
+        client.open_document("file:///test.sparql", "\n").await;
+
+        let id = client.complete("file:///test.sparql", 0, 0).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+
+        // Clients without `itemDefaults` support must still see the snippet format.
+        assert!(
+            response["result"]["itemDefaults"]["insertTextFormat"].is_null(),
+            "insertTextFormat should not be sent as an item default: {response}"
+        );
+        let items = response["result"]["items"].as_array().unwrap();
+        assert!(has_completion_label(&response, "CONSTRUCT"));
+        for item in items {
+            assert_eq!(
+                item["insertTextFormat"], 2,
+                "{} should be a snippet",
+                item["label"]
+            );
+        }
+    });
+}
+
+#[test]
+fn test_start_completions_without_snippet_support_are_plain_text() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        initialize_without_snippet_support(&client).await;
+        client.open_document("file:///test.sparql", "\n").await;
+
+        let id = client.complete("file:///test.sparql", 0, 0).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+
+        let items = response["result"]["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        for item in items {
+            assert_eq!(
+                item["insertTextFormat"], 1,
+                "{} should be plain text",
+                item["label"]
+            );
+            assert!(
+                !inserted_text(item).contains('$'),
+                "{} still contains snippet syntax: {:?}",
+                item["label"],
+                inserted_text(item)
+            );
+        }
+        let select = items.iter().find(|item| item["label"] == "SELECT").unwrap();
+        assert_eq!(inserted_text(select), "SELECT * WHERE {\n\t?s ?p ?o\n}");
+    });
+}
+
+#[test]
+fn test_subject_completions_without_snippet_support_are_plain_text() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        initialize_without_snippet_support(&client).await;
+        client
+            .open_document(
+                "file:///test.sparql",
+                "SELECT * WHERE {\n  ?s ?p ?o .\n  \n}",
+            )
+            .await;
+
+        let id = client.complete("file:///test.sparql", 2, 2).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+
+        let items = response["result"]["items"].as_array().unwrap();
+        let filter = items.iter().find(|item| item["label"] == "FILTER").unwrap();
+        assert_eq!(filter["insertTextFormat"], 1);
+        assert_eq!(inserted_text(filter), "FILTER ()");
+    });
+}
+
+#[test]
+fn test_start_completions_keep_item_defaults_if_supported() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        initialize_with_item_defaults(&client, true).await;
+        client.open_document("file:///test.sparql", "\n").await;
+
+        let id = client.complete("file:///test.sparql", 0, 0).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+
+        assert_eq!(response["result"]["itemDefaults"]["insertTextFormat"], 2);
+        let items = response["result"]["items"].as_array().unwrap();
+        let construct = items
+            .iter()
+            .find(|item| item["label"] == "CONSTRUCT")
+            .unwrap();
+        assert!(construct["insertTextFormat"].is_null());
+        assert!(inserted_text(construct).contains("${1:?s ?p ?o}"));
+    });
+}
+
+#[test]
+fn test_start_completions_with_item_defaults_without_snippet_support_are_plain_text() {
+    run_lsp_test(|| async {
+        let client = TestClient::new();
+        initialize_with_item_defaults(&client, false).await;
+        client.open_document("file:///test.sparql", "\n").await;
+
+        let id = client.complete("file:///test.sparql", 0, 0).await;
+        let response = client
+            .get_response(id)
+            .expect("Should receive completion response");
+
+        let items = response["result"]["items"].as_array().unwrap();
+        for item in items {
+            assert!(
+                !inserted_text(item).contains('$'),
+                "{} still contains snippet syntax: {:?}",
+                item["label"],
+                inserted_text(item)
+            );
+        }
+        let construct = items
+            .iter()
+            .find(|item| item["label"] == "CONSTRUCT")
+            .unwrap();
+        assert_eq!(
+            inserted_text(construct),
+            "CONSTRUCT {\n  ?s ?p ?o\n} WHERE {\n  ?s ?p ?o .\n}"
+        );
     });
 }

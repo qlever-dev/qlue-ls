@@ -5,7 +5,320 @@ All notable changes to the "Qlue-ls" project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [Unreleased]
+
+### Added
+
+- new warning for variables in a `FILTER` that are not bound in the group the
+  `FILTER` is in. Such a filter removes every result, for example
+  `FILTER(?pirce > 100)` when the group only binds `?price`. A `FILTER` directly
+  inside an `OPTIONAL` may also use the variables bound before the `OPTIONAL`.
+- new warning for selected variables that are not bound in the query body,
+  for example `SELECT ?lable` when the query body only binds `?label`. The
+  column of such a variable is always empty.
+- new error for a `BIND` whose variable is already bound before the `BIND` in
+  the same group, for example `BIND(?price * 2 AS ?price)` after
+  `?item ex:price ?price`. QLever rejects such queries.
+- the error for selected variables that are neither grouped nor aggregated now
+  also covers queries without `GROUP BY` that are grouped implicitly by an
+  aggregate, for example `?subject` in
+  `SELECT ?subject (COUNT(*) AS ?count)`. The message names the aggregate.
+- new error for rows of a `VALUES` block that have more or fewer values than
+  the block has variables, for example `(1)` in `VALUES (?x ?y) { (1) }`.
+  QLever rejects such queries.
+
+### Fixed
+
+- variables that only occur in a `FILTER` or `MINUS` inside a nested group, for
+  example `{ ?s ?p ?o FILTER(?x > 1) }`, no longer count as bound by that group.
+  Before, warnings about unbound variables and disjoint `MINUS` were missed
+  for such variables.
+- variables of the trailing `VALUES` clause are no longer reported as ungrouped
+  in a grouped query, since they are joined after the grouping.
+
+## [3.13.1] - 2026-10-19
+
+### Added
+
+- new warnings for variables that are used but never bound, mirroring the
+  warnings QLever reports. They flag variables in `BIND` expressions that are
+  not bound before the `BIND`, and variables in `SELECT` expressions, `GROUP BY`,
+  `HAVING` and `ORDER BY` that are not bound in the query body (or, where
+  allowed, by an alias in the `SELECT` clause). For example `?pop` in
+  `ORDER BY DESC(?pop)` when the query body only binds `?population`.
+- new warning for `ORDER BY` variables in grouped queries that are neither
+  grouped nor an alias in the `SELECT` clause. This includes queries that are
+  grouped implicitly by an aggregate in the `SELECT` clause.
+- new warning for a `MINUS` that shares no variables with the patterns before
+  it. Such a `MINUS` removes nothing; use `FILTER NOT EXISTS` instead.
+- new warning for QLever's deprecated `<nearest-neighbors:...>` predicate,
+  pointing to the new `SERVICE` based spatial search. It is not reported when
+  the backend is known to run a different engine.
+- diagnostic codes now link to their documentation in editors that support
+  it (`codeDescription`), for example VS Code.
+- new [Diagnostics](https://docs.qlue-ls.com/diagnostics/) documentation page
+  with an example and a fix for every diagnostic.
+
+## [3.12.1] - 2026-10-17
+
+### Fixed
+
+- snippet completions, for example `CONSTRUCT`, `ASK` and `PREFIX` at the start
+  of a query, are no longer inserted as raw snippet text like `${1:?s ?p ?o}` in
+  editors that don't support `itemDefaults` in completion lists, such as
+  Emacs/Eglot. The insert text format is now set on each completion item,
+  unless the editor announces support for `itemDefaults.insertTextFormat` (#368).
+- editors without snippet support now get plain text completions. Placeholders
+  are replaced by their default text and tab stops are dropped, so
+  `LOAD <${0:iri}>;` is inserted as `LOAD <iri>;`. Before,
+  these editors received snippet syntax they could not expand.
+
+## [3.12.0] - 2026-10-15
+
+### Added
+
+- new `http-client` cargo feature (enabled by default) that gates the HTTP
+  client used for query execution and backend health checks. Library consumers
+  that only need the formatter or parser can set `default-features = false` to
+  drop `reqwest` and its TLS stack, which makes cross-compiling to
+  `*-apple-darwin` from Linux possible (#364).
+
+### Changed
+
+- the formatter now formats negated property sets in property paths, for
+  example `!(rdf:type    |    a)` becomes `!(rdf:type | a)`.
+- the formatter now formats collections, for example `(   ?b   ?c ?d )`
+  becomes `(?b ?c ?d)`.
+- the formatter now formats triple terms in expressions, for example
+  `BIND(<<(?s   ?p   ?o)>> AS ?t)` becomes `BIND (<<( ?s ?p ?o )>> AS ?t)`.
+
+### Fixed
+
+- the "Declare prefix" and "Shorten URI" quickfixes no longer insert unneeded
+  blank lines. The new `PREFIX` declaration now goes directly after the existing
+  declarations. A newline is only added before it if it would otherwise share a
+  line with preceding text, and after it only if the following text does not
+  already start on a new line.
+- the formatter no longer crashes or duplicates comments when a comment
+  directly follows a token that is not reformatted, for example `VERSION#`.
+- the formatter no longer produces invalid output for `CONSTRUCT FROM <g> WHERE { ... }`
+  (the short `CONSTRUCT WHERE` form with a dataset clause). `FROM` and `WHERE`
+  now each start on their own line, like in the other query forms.
+- formatting a blank node property list with a single predicate, for example
+  `[ :p 1 ; ]`, now gives the same result regardless of the whitespace in the
+  input. Before, formatting the output a second time could change it.
+- solution modifiers like `LIMIT` and `ORDER BY` after the short
+  `CONSTRUCT WHERE { ... }` form are no longer indented.
+- the formatter no longer glues a `VALUES` clause at the end of a subquery to
+  the preceding token (for example `GROUP BY ?xVALUES`), which produced invalid
+  output. `VALUES` now starts on its own line.
+- the formatter now removes whitespace around the datatype and language tag of
+  a literal, for example `"a"   ^^   xsd:string` becomes `"a"^^xsd:string` and
+  `"a"   @en` becomes `"a"@en`.
+- the formatter now removes whitespace inside an empty list, `(   )` becomes `()`.
+- the formatter now normalizes the whitespace in `GRAPH <g> { ... }` patterns.
+- the formatter now removes superfluous whitespace in inline `VALUES` data,
+  for example `VALUES ( ?a   ?b ) { ( 1    2 ) }` becomes
+  `VALUES (?a ?b) { (1 2) }`.
+- comma separated arguments of function calls and built-in functions (for
+  example `CONCAT`, `REGEX`, `SUBSTR`, `REPLACE`, `COALESCE`, `IF`) are now
+  formatted consistently: no whitespace inside the parentheses and a single
+  space after each comma, for example `CONCAT( ?a ,?b,   "c" )` becomes
+  `CONCAT(?a, ?b, "c")`. `DISTINCT` in arguments and aggregates is followed by
+  a single space, and `NOT EXISTS` is formatted like `EXISTS`.
+
+## [3.11.1] - 2026-09-22
+
+### Changed
+
+- **BREAKING**: `qlueLs/addBackend` is now a request instead of a notification.
+  Clients have to send it with an `id` and will receive a response with a `null`
+  result once the backend has been registered. Errors while loading the prefix
+  map or the query templates are now reported back to the client.
+- predicate completions inside a blank node property list (`?s :p [ | ]`) now
+  take the surrounding query into account: the completion query is constrained
+  by the triples connected to the enclosing subject, including the other
+  properties of the enclosing triple. A context insensitive query is dispatched
+  alongside it as a fallback.
+- object completions inside a blank node property list (`?s :p [ :q | ]`) now
+  take the surrounding query into account the same way, with a context
+  insensitive query as a fallback.
+
+### Fixed
+
+- queries that declare a prefix or a base (`PREFIX ex: <...>`, `BASE <...>`) no
+  longer lose most select query features. The declarations shadowed the select
+  query when it was looked up, so the `ungrouped-select-var` and
+  `invalid-projection-var` diagnostics, the `SELECT` clause and `GROUP BY`
+  completions, and `qlueLs/jump` silently did nothing on them.
+
+## [3.9.0] - 2026-09-09
+
+### Added
+
+- folding range for frontmamtter comment
+  A Frontmatter comment is the first comment in the file. It MUST start with `#+`
+  and documents metadatat about the query.
+  i.e.
+  #+ title: My query
+  #+ description: queries stuff
+
+### Changed
+
+- the templating engine for completion and hover queries was updated to Tera
+  v2. Two changes affect existing query templates:
+
+  - numeric field access is gone: `{{ prefix.0 }}` has to be written as
+    `{{ prefix[0] }}`. This only matters if you iterate `prefixes` yourself
+    instead of using `{% include "prefix_declarations" %}`.
+  - macros (`{% macro %}` / `{% import %}`) were removed in favor of
+    components, see the [Tera migration
+    guide](https://github.com/Keats/tera/blob/master/MIGRATION.md).
+
+  Everything else in the documented templates keeps working, including
+  `{% if search_term_uncompressed %}` on an undefined variable.
+- a template that fails to load or render now reports *why*: the error message
+  contains Tera's source-annotated report pointing at the offending part of the
+  template.
+- quickfixes insert predicate declarations after the first comments
+
+## [3.8.0] - 2026-09-05
+
+### Added
+
+- diagnostics are now reported for update operations (`INSERT`, `DELETE`,
+  `LOAD`, `CLEAR`, ...). Previously a diagnostic request on an update failed
+  with "diagnostics are currently only supported for query operations".
+
+### Fixed
+
+- keyword completions at the start of a query are offered again when the query
+  begins with a comment.
+
+## [3.7.0] - 2026-09-04
+
+### Added
+
+- completion queries can bind an optional `?qls_description` to a prose
+  description of the entity (e.g. "large city in Baden-Württemberg, Germany").
+  It is sent as the completion item's `detail` and in the `qlueLs` data payload
+  as `description`.
+
+### Changed
+
+- a completion item's `qlueLs` data payload carries a single `alias` string
+  instead of an `aliases` list, and result rows are no longer grouped by
+  entity: one row is one completion item. A completion query is expected to
+  return an entity once, binding at most the one `?qls_alias` that matched the
+  search term — collecting every alias only made the query slow.
+
+  To migrate, read `data.qlueLs.alias` as an optional string where you read
+  `data.qlueLs.aliases`, and drop any `GROUP_CONCAT` over aliases from your
+  completion queries — `SAMPLE(?alias)` on a query that already filters aliases
+  by the search term is enough.
+- the `qlueLs/completionQuery` notification now carries the `requestId` of the
+  completion request it belongs to, so clients can group the queries of one
+  request. Note that a request can send several notifications, or none.
+
+## [3.6.0] - 2026-09-02
+
+### Changed
+
+- entity and literal completion items now carry their facts in
+  `CompletionItem.data` under a `qlueLs` key instead of encoding them into
+  `labelDetails.detail` and `documentation`. An entity carries its label, its
+  aliases (as a list) and its usage score; a literal carries its lexical form,
+  its language and its datatype. `detail` and `documentation` are now plain
+  human readable fields again, and `sortText` stays the authoritative ranking.
+- an entity whose aliases arrive across several bindings is now reported as a
+  single completion item, and aliases packed into one binding with
+  `GROUP_CONCAT(?alias; SEPARATOR="\t")` are split apart.
+
+### Fixed
+
+- static subject completions (such as `Sub select`) now carry a text edit over
+  the term being completed, so accepting them no longer leaves the already
+  typed prefix in front of the inserted snippet.
+
+## [3.5.0] - 2026-08-31
+
+### Added
+
+- new `qlueLs/completionQuery` notification (web assembly only), sent after
+  every completion query. It carries the rendered query, the endpoint URL, the
+  duration and either the number of returned bindings or the reason the query
+  failed. Clients can use it to inspect completion queries while a completion
+  template is being edited; previously the rendered query was only written to
+  the log.
+
+## [3.4.4] - 2026-08-31
+
+### Fixed
+
+- online completion items are now ordered by their `?qls_count` relevance score
+  instead of the order the SPARQL endpoint happened to return them in. Items
+  without a score are listed last.
+- a partially typed multi word keyword no longer loses its completions. The
+  first word lexes as that keyword's own token, so as soon as a space followed
+  it (`GROUP `, `GROUP B`) the location came out as `Unknown` and no
+  completions were offered at all.
+- solution modifier completions (`GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`,
+  `OFFSET`) now carry a text edit over the range they replace instead of a bare
+  insert text, so clients know where the term being completed starts.
+
+## [3.4.3] - 2026-08-29
+
+### Fixed
+
+- semantic tokens are now reported with UTF-16 character offsets, as required by
+  the LSP specification. Highlighting no longer drifts on lines containing
+  non-ASCII characters.
+
+## [3.4.2] - 2026-08-21
+
+### Fixed
+
+- fix serializer for QLever update responses
+- completions inside inverse property paths (`^`) now suggest the correct
+  predicates again
+
+## [3.4.1] - 2027-07-30
+
+### Fixed
+
+- `qlueLs/executeOperation` no longer fails on `ASK` queries. The boolean
+  SPARQL result is now parsed and returned; pagination and lazy loading are
+  disabled for it, since the result is a single value.
+
+### Changed
+
+- `qlueLs/pingBackend` now checks availability in an engine-aware way: QLever
+  backends are pinged via their `/ping` endpoint, all other engines receive a
+  minimal SPARQL query. An explicitly configured `healthCheckUrl` is still
+  requested as is. The check times out after 5 seconds and accepts any 2xx
+  response.
+
+## [3.3.2] - 2027-07-26
+
+### Fixed
+
+- an invalid regex in `replacements.objectVariable` no longer panics the server
+  on the next completion request. Such a pattern is rejected when it arrives via
+  `qlueLs/changeSettings`, and skipped with a warning when it comes from a
+  configuration file.
+
+### Changed
+
+- `qlueLs/changeSettings` now merges the received settings into the current ones
+  instead of replacing them. Only the keys that change have to be sent, omitted
+  keys keep their value. Objects are merged recursively, arrays are replaced, and
+  an explicit `null` unsets an optional section.
+
+- variable completions in object position now keep the word boundaries of the
+  predicate name, instead of gluing the words together. `wdt:hasBirthDate` and
+  `has birth date` both suggest `?birth_date` where they previously suggested
+  `?birthdate`. The `replacements.objectVariable` defaults changed accordingly,
+  configured replacements are unaffected.
 
 ## [3.3.1] - 2027-07-21
 
@@ -106,7 +419,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - on native targets, failed requests now report structured errors (including
   QLever error messages) with status code and body, instead of a generic
   "failed" message.
-
 - **BREAKING** template variables are now prefixed with `qls_` instead of
   `qlue_ls_` for conciseness. Existing query templates using the `qlue_ls_`
   prefix must be updated to the new `qls_` prefix.
@@ -554,7 +866,6 @@ The result schema of this request also changed.
 
 - capability to execute queries
 
-
 ## [0.17.1] - 2025-10-21
 
 ### Fixed
@@ -814,9 +1125,8 @@ The result schema of this request also changed.
 ### Changed
 
 - backends configuration in demo editor is now yaml not json
-- completion details are in completion item label_details instead of detail 
+- completion details are in completion item label_details instead of detail
   (gets always rendered in monaco, not just when hovering)
-
 
 ### Fixed
 
@@ -826,13 +1136,11 @@ The result schema of this request also changed.
 - textual rendering of rdf-terms
 - various completion query templates
 
-
 ## [0.5.6] - 2025-04-01
 
 ### Fixed
 
 - formatting comments with correct indentation
-
 
 ## [0.5.3] - 2025-03-15
 

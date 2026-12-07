@@ -45,13 +45,6 @@
 // handle overlapping/adjacent ranges correctly. This also supports `split_at()` for
 // inserting comments in the middle of a consolidated edit.
 
-use core::fmt;
-use std::vec;
-
-use ll_sparql_parser::{SyntaxElement, SyntaxNode, syntax_kind::SyntaxKind};
-use text_size::{TextRange, TextSize};
-use unicode_width::UnicodeWidthStr;
-
 use crate::server::{
     configuration::FormatSettings,
     lsp::{
@@ -61,6 +54,11 @@ use crate::server::{
     },
     message_handler::formatting::utils::subtree_width,
 };
+use core::fmt;
+use ll_sparql_parser::{SyntaxElement, SyntaxNode, syntax_kind::SyntaxKind};
+use std::vec;
+use text_size::{TextRange, TextSize};
+use unicode_width::UnicodeWidthStr;
 
 use super::utils::KEYWORDS;
 
@@ -84,6 +82,7 @@ pub(super) fn format_document(
     } else {
         simplified_edits
     };
+    let simpified_comments = retain_covered_comments(simpified_comments, &simplified_edits);
     let comments = transform_comments(simpified_comments, &document.text);
     let mut edits = transform_edits(simplified_edits, &document.text);
     edits.sort_by(|a, b| {
@@ -184,6 +183,9 @@ impl CommentMarker {
 #[derive(Debug)]
 struct SimplifiedCommentMarker {
     text: String,
+    /// The range of the comment itself in the original document
+    range: TextRange,
+    /// The byte position the comment is attached to
     position: TextSize,
     indentation_level: u8,
     trailing: bool,
@@ -203,14 +205,13 @@ fn inc_indent(node: &SyntaxNode) -> u8 {
         SyntaxKind::BlankNodePropertyListPath
         | SyntaxKind::BlankNodePropertyList
         | SyntaxKind::GroupGraphPattern
-        | SyntaxKind::BrackettedExpression
         | SyntaxKind::ConstructTemplate
         | SyntaxKind::Quads
         | SyntaxKind::QuadsNotTriples => 1,
-        SyntaxKind::ConstructQuery
+        SyntaxKind::TriplesTemplate
             if node
-                .first_child()
-                .is_some_and(|node| node.kind() != SyntaxKind::ConstructTemplate) =>
+                .parent()
+                .is_some_and(|parent| parent.kind() == SyntaxKind::ConstructQuery) =>
         {
             1
         }
@@ -367,42 +368,13 @@ impl<'a> Walker<'a> {
                         } else if child.kind() == SyntaxKind::AS
                             || children[idx].kind() == SyntaxKind::AS
                         {
-                            Some(SimplifiedTextEdit::new(
-                                TextRange::empty(child.text_range().start()),
-                                " ",
-                            ))
+                            None
                         } else if idx > 0 && line_too_long {
                             // NOTE: SELECT has a width of 6, plus one space, plus the indentation
                             let indent = 7 + indentation * 2;
                             Some(SimplifiedTextEdit::new(
                                 TextRange::empty(child.text_range().start()),
                                 &format!("\n{}", " ".repeat(indent as usize)),
-                            ))
-                        } else {
-                            Some(SimplifiedTextEdit::new(
-                                TextRange::empty(child.text_range().start()),
-                                " ",
-                            ))
-                        }
-                    }
-                })
-                .collect(),
-            SyntaxKind::GroupCondition => children
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, child)| match child.kind() {
-                    SyntaxKind::RParen => None,
-                    _ => {
-                        if idx > 0
-                            && children
-                                .get(idx - 1)
-                                .is_some_and(|prev| prev.kind() == SyntaxKind::LParen)
-                        {
-                            None
-                        } else if idx > 0 {
-                            Some(SimplifiedTextEdit::new(
-                                TextRange::empty(child.text_range().start()),
-                                " ",
                             ))
                         } else {
                             None
@@ -412,11 +384,30 @@ impl<'a> Walker<'a> {
                 .collect(),
             SyntaxKind::ConstructQuery => children
                 .iter()
-                .filter_map(|child| match child.kind() {
+                .enumerate()
+                .filter_map(|(idx, child)| match child.kind() {
+                    SyntaxKind::CONSTRUCT
+                        if children
+                            .get(idx + 1)
+                            .is_some_and(|next| next.kind() == SyntaxKind::DatasetClause) =>
+                    {
+                        None
+                    }
                     SyntaxKind::CONSTRUCT => Some(SimplifiedTextEdit::new(
                         TextRange::new(child.text_range().end(), child.text_range().end()),
                         " ",
                     )),
+                    SyntaxKind::WHERE
+                        if idx > 0
+                            && children
+                                .get(idx - 1)
+                                .is_some_and(|prev| prev.kind() == SyntaxKind::DatasetClause) =>
+                    {
+                        Some(SimplifiedTextEdit::new(
+                            TextRange::empty(child.text_range().start()),
+                            &self.get_linebreak(indentation),
+                        ))
+                    }
                     SyntaxKind::LCurly => Some(SimplifiedTextEdit::new(
                         TextRange::empty(child.text_range().start()),
                         " ",
@@ -504,19 +495,23 @@ impl<'a> Walker<'a> {
                     _ => None,
                 })
                 .collect(),
-
-            SyntaxKind::ExpressionList | SyntaxKind::ObjectList | SyntaxKind::ObjectListPath => {
-                children
-                    .iter()
-                    .filter_map(|child| match child.kind() {
-                        SyntaxKind::Comma => {
-                            Some(SimplifiedTextEdit::new(child.text_range(), ", "))
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            }
-
+            SyntaxKind::ExpressionList
+            | SyntaxKind::ObjectList
+            | SyntaxKind::ObjectListPath
+            | SyntaxKind::ArgList
+            | SyntaxKind::BuiltInCall
+            | SyntaxKind::RegexExpression
+            | SyntaxKind::SubstringExpression
+            | SyntaxKind::StrReplaceExpression => children
+                .iter()
+                .filter_map(|child| match child.kind() {
+                    SyntaxKind::Comma | SyntaxKind::DISTINCT => Some(SimplifiedTextEdit::new(
+                        TextRange::empty(child.text_range().end()),
+                        " ",
+                    )),
+                    _ => None,
+                })
+                .collect(),
             SyntaxKind::DescribeQuery => children
                 .iter()
                 .filter_map(|child| match child.kind() {
@@ -579,21 +574,6 @@ impl<'a> Walker<'a> {
                 })
                 .collect(),
             SyntaxKind::ANON => vec![SimplifiedTextEdit::new(node.text_range(), "[]")],
-            SyntaxKind::Bind => children
-                .iter()
-                .filter_map(|child| match child.kind() {
-                    SyntaxKind::LParen => Some(vec![SimplifiedTextEdit::new(
-                        TextRange::empty(child.text_range().start()),
-                        " ",
-                    )]),
-                    SyntaxKind::AS => Some(vec![
-                        SimplifiedTextEdit::new(TextRange::empty(child.text_range().start()), " "),
-                        SimplifiedTextEdit::new(TextRange::empty(child.text_range().end()), " "),
-                    ]),
-                    _ => None,
-                })
-                .flatten()
-                .collect(),
             SyntaxKind::INTEGER_POSITIVE
             | SyntaxKind::DECIMAL_POSITIVE
             | SyntaxKind::DOUBLE_POSITIVE
@@ -689,6 +669,8 @@ impl<'a> Walker<'a> {
                 res
             }
             SyntaxKind::a => vec![SimplifiedTextEdit::new(node.text_range(), "a")],
+            SyntaxKind::NIL => vec![SimplifiedTextEdit::new(node.text_range(), "()")],
+
             _ => Vec::new(),
         }
     }
@@ -699,15 +681,28 @@ impl<'a> Walker<'a> {
         indentation: u8,
     ) -> Option<SimplifiedTextEdit> {
         let insert = match node.kind() {
+            SyntaxKind::TriplesTemplate
+                if node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == SyntaxKind::ConstructQuery) =>
+            {
+                Some(self.get_linebreak(indentation + 1))
+            }
             SyntaxKind::ConstructTriples
             | SyntaxKind::SolutionModifier
-            | SyntaxKind::DatasetClause
             | SyntaxKind::TriplesTemplate
-            | SyntaxKind::UNION => Some(self.get_linebreak(indentation)),
-            SyntaxKind::TriplesBlock => {
-                let syntax_node = node.as_node()?;
-                // Only add linebreak if this is a nested TriplesBlock
-                syntax_node.prev_sibling()?;
+            | SyntaxKind::DatasetClause
+            | SyntaxKind::UNION
+            | SyntaxKind::ValuesClause => Some(self.get_linebreak(indentation)),
+            SyntaxKind::SelectQuery
+            | SyntaxKind::ConstructQuery
+            | SyntaxKind::DescribeQuery
+            | SyntaxKind::AskQuery
+            | SyntaxKind::TriplesBlock
+                if node
+                    .as_node()
+                    .is_some_and(|node| node.prev_sibling().is_some()) =>
+            {
                 Some(self.get_linebreak(indentation))
             }
             SyntaxKind::GraphPatternNotTriples
@@ -760,21 +755,18 @@ impl<'a> Walker<'a> {
             SyntaxKind::PropertyListPathNotEmpty | SyntaxKind::PropertyListNotEmpty => {
                 match node.parent().map(|parent| parent.kind()) {
                     Some(SyntaxKind::BlankNodePropertyListPath)
-                    | Some(SyntaxKind::BlankNodePropertyList)
+                    | Some(SyntaxKind::BlankNodePropertyList) => {
+                        // NOTE: `children()` only counts nodes, not tokens. Trivia and `;`
+                        // are ignored, so each predicate contributes two nodes (verb and
+                        // object list). More than one predicate goes on separate lines.
                         if node
                             .as_node()
-                            .map(|node| node.children_with_tokens().count() > 3)
-                            .unwrap_or(false) =>
-                    {
-                        Some(self.get_linebreak(indentation))
-                    }
-                    Some(SyntaxKind::BlankNodePropertyListPath)
-                    | Some(SyntaxKind::BlankNodePropertyList)
-                        if node
-                            .as_node()
-                            .is_some_and(|node| node.children_with_tokens().count() <= 3) =>
-                    {
-                        Some(" ".to_string())
+                            .is_some_and(|node| node.children().count() > 3)
+                        {
+                            Some(self.get_linebreak(indentation))
+                        } else {
+                            Some(" ".to_string())
+                        }
                     }
                     _ => None,
                 }
@@ -941,6 +933,7 @@ impl<'a> Walker<'a> {
             .is_some_and(|s| !s.contains("\n"));
         SimplifiedCommentMarker {
             text: comment_node.to_string(),
+            range: comment_node.text_range(),
             position: match attach.kind() {
                 SyntaxKind::QueryUnit | SyntaxKind::UpdateUnit => TextSize::new(0),
                 _ => attach.text_range().end(),
@@ -1030,7 +1023,11 @@ impl Iterator for Walker<'_> {
                 )),
                 Seperator::Space => Some(SimplifiedTextEdit::new(
                     TextRange::new(node1.text_range().end(), node2.text_range().start()),
-                    " ",
+                    if node1.kind() == SyntaxKind::LParen || node2.kind() == SyntaxKind::RParen {
+                        ""
+                    } else {
+                        " "
+                    },
                 )),
                 Seperator::Empty if node2.kind() == SyntaxKind::Error => {
                     Some(SimplifiedTextEdit::new(
@@ -1077,11 +1074,16 @@ enum Seperator {
 
 fn get_separator(kind: SyntaxKind) -> Seperator {
     match kind {
+        SyntaxKind::Prologue | SyntaxKind::SolutionModifier | SyntaxKind::LimitOffsetClauses => {
+            Seperator::LineBreak
+        }
         SyntaxKind::Query
-        | SyntaxKind::Prologue
-        | SyntaxKind::SolutionModifier
-        | SyntaxKind::LimitOffsetClauses => Seperator::LineBreak,
-        SyntaxKind::ExpressionList
+        | SyntaxKind::ConstructQuery
+        | SyntaxKind::SelectQuery
+        | SyntaxKind::SubSelect
+        | SyntaxKind::AskQuery
+        | SyntaxKind::DescribeQuery
+        | SyntaxKind::ExpressionList
         | SyntaxKind::GroupGraphPattern
         | SyntaxKind::GroupGraphPatternSub
         | SyntaxKind::GroupOrUnionGraphPattern
@@ -1091,8 +1093,9 @@ fn get_separator(kind: SyntaxKind) -> Seperator {
         | SyntaxKind::QuadData
         | SyntaxKind::ObjectList
         | SyntaxKind::ObjectListPath
-        | SyntaxKind::SubstringExpression
         | SyntaxKind::RegexExpression
+        | SyntaxKind::SubstringExpression
+        | SyntaxKind::StrReplaceExpression
         | SyntaxKind::ArgList
         | SyntaxKind::OrderCondition
         | SyntaxKind::Aggregate
@@ -1108,22 +1111,24 @@ fn get_separator(kind: SyntaxKind) -> Seperator {
         | SyntaxKind::TriplesBlock
         | SyntaxKind::Quads
         | SyntaxKind::ConstructTriples
-        | SyntaxKind::ConstructQuery
-        | SyntaxKind::SelectQuery
-        | SyntaxKind::SubSelect
-        | SyntaxKind::AskQuery
-        | SyntaxKind::DescribeQuery
         | SyntaxKind::Modify
         | SyntaxKind::Update
         | SyntaxKind::UpdateOne
-        | SyntaxKind::SelectClause
-        | SyntaxKind::GroupCondition
         | SyntaxKind::PropertyListPathNotEmpty
         | SyntaxKind::PropertyListNotEmpty
         | SyntaxKind::QuadPattern
         | SyntaxKind::QuadsNotTriples
-        | SyntaxKind::Bind => Seperator::Empty,
-        SyntaxKind::BaseDecl
+        | SyntaxKind::RDFLiteral
+        | SyntaxKind::UnaryExpression
+        | SyntaxKind::iriOrFunction => Seperator::Empty,
+        SyntaxKind::SelectClause
+        | SyntaxKind::GroupCondition
+        | SyntaxKind::Bind
+        | SyntaxKind::PathNegatedPropertySet
+        | SyntaxKind::PathAlternative
+        | SyntaxKind::Collection
+        | SyntaxKind::CollectionPath
+        | SyntaxKind::BaseDecl
         | SyntaxKind::PrefixDecl
         | SyntaxKind::WhereClause
         | SyntaxKind::DatasetClause
@@ -1143,6 +1148,7 @@ fn get_separator(kind: SyntaxKind) -> Seperator {
         | SyntaxKind::LimitClause
         | SyntaxKind::OffsetClause
         | SyntaxKind::ExistsFunc
+        | SyntaxKind::NotExistsFunc
         | SyntaxKind::Filter
         | SyntaxKind::Load
         | SyntaxKind::Clear
@@ -1162,15 +1168,46 @@ fn get_separator(kind: SyntaxKind) -> Seperator {
         | SyntaxKind::UsingClause
         | SyntaxKind::Path
         | SyntaxKind::TriplesSameSubjectPath
-        | SyntaxKind::PathAlternative
         | SyntaxKind::RelationalExpression
         | SyntaxKind::ConditionalAndExpression
         | SyntaxKind::ConditionalOrExpression
         | SyntaxKind::MultiplicativeExpression
-        | SyntaxKind::AdditiveExpression => Seperator::Space,
+        | SyntaxKind::AdditiveExpression
+        | SyntaxKind::GraphGraphPattern
+        | SyntaxKind::InlineDataFull
+        | SyntaxKind::ExprTripleTerm => Seperator::Space,
 
         _ => Seperator::Unknown,
     }
+}
+
+/// Drops comments that are not removed by any edit.
+///
+/// NOTE: Comments are re-inserted by `merge_comments`. This only makes sense for comments
+/// that an edit deletes from the original text. Comments that no edit covers (e.g. inside
+/// unformatted parts of the tree) stay in the original text and would otherwise be duplicated.
+/// For Example: "(#\n*"
+fn retain_covered_comments(
+    comments: Vec<SimplifiedCommentMarker>,
+    edits: &[SimplifiedTextEdit],
+) -> Vec<SimplifiedCommentMarker> {
+    let mut edit_ranges: Vec<TextRange> = edits.iter().map(|edit| edit.range).collect();
+    edit_ranges.sort_by_key(|range| range.start());
+    // INFO: max_ends[i] is the largest end of all edits starting at or before edit_ranges[i]
+    let max_ends: Vec<TextSize> = edit_ranges
+        .iter()
+        .scan(TextSize::new(0), |max_end, range| {
+            *max_end = (*max_end).max(range.end());
+            Some(*max_end)
+        })
+        .collect();
+    comments
+        .into_iter()
+        .filter(|comment| {
+            let idx = edit_ranges.partition_point(|range| range.start() <= comment.range.start());
+            idx > 0 && max_ends[idx - 1] >= comment.range.end()
+        })
+        .collect()
 }
 
 fn transform_comments(
@@ -1317,14 +1354,17 @@ impl fmt::Display for ConsolidatedTextEdit {
 
 impl ConsolidatedTextEdit {
     fn fuse(&self) -> TextEdit {
-        TextEdit::new(
-            self.range(),
-            &self
-                .edits
-                .iter()
-                .flat_map(|edit| edit.new_text.chars())
-                .collect::<String>(),
-        )
+        // NOTE: Separator and augmentation edits can meet at the same gap
+        // (e.g. " " + "\n  "), which would leave trailing whitespace.
+        // Spaces and tabs directly before a newline are dropped.
+        let mut fused = String::new();
+        for char in self.edits.iter().flat_map(|edit| edit.new_text.chars()) {
+            if char == '\n' {
+                fused.truncate(fused.trim_end_matches([' ', '\t']).len());
+            }
+            fused.push(char);
+        }
+        TextEdit::new(self.range(), &fused)
     }
 
     fn range(&self) -> Range {
@@ -1394,6 +1434,14 @@ fn merge_comments(
                     // * {}
                     // In this case this edits needs to be split into two edits.
                     let (previous_edit, next_edit) = consolidated_edit.split_at(comment.position);
+                    // NOTE: If no edit ends after the comment, the comment is not covered by
+                    // any edit (e.g. inside an unformatted error node). It is still present in
+                    // the original text and must not be inserted again.
+                    // For Example: " (#\n*"
+                    if next_edit.edits.is_empty() {
+                        consolidated_edit = previous_edit;
+                        continue;
+                    }
                     let (mut previous_edit, mut next_edit) = (previous_edit, next_edit.fuse());
                     // WARNING: This could cause issues.
                     // The amout of chars is not neccesarily equal to the amout of

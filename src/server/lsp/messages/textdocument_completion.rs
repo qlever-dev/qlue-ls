@@ -82,6 +82,28 @@ pub struct CompletionList {
     pub items: Vec<CompletionItem>,
 }
 
+impl CompletionList {
+    /// Move the default `insertTextFormat` onto the items that don't set one.
+    ///
+    /// `itemDefaults` is an LSP 3.17 feature that not every client supports
+    /// (e.g. Eglot ignores it and inserts snippets literally). It also only
+    /// applies to the items of its own list, so lists must be resolved before
+    /// they are merged.
+    pub fn resolve_insert_text_format(&mut self) {
+        let Some(defaults) = self.item_defaults.as_mut() else {
+            return;
+        };
+        if let Some(format) = defaults.insert_text_format.take() {
+            for item in self.items.iter_mut() {
+                item.insert_text_format.get_or_insert(format);
+            }
+        }
+        if defaults.is_empty() {
+            self.item_defaults = None;
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemDefaults {
@@ -104,6 +126,21 @@ pub struct ItemDefaults {
     /// A default data value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<LSPAny>,
+}
+
+impl ItemDefaults {
+    fn is_empty(&self) -> bool {
+        matches!(
+            self,
+            ItemDefaults {
+                commit_characters: None,
+                edit_range: None,
+                insert_text_format: None,
+                insert_text_mode: None,
+                data: None,
+            }
+        )
+    }
 }
 
 /// https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#completionItem
@@ -133,6 +170,8 @@ pub struct CompletionItem {
     pub additional_text_edits: Option<Vec<TextEdit>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<Command>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<LSPAny>,
 }
 
 impl CompletionItem {
@@ -157,13 +196,20 @@ impl CompletionItem {
             insert_text_format: None,
             additional_text_edits,
             command: None,
+            data: None,
         }
     }
 }
 
 #[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct CompletionItemLabelDetails {
     pub detail: String,
+
+    /// An optional string which is rendered less prominently after
+    /// `CompletionItem.labelDetails.detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Serialize_repr, PartialEq)]
@@ -197,7 +243,7 @@ pub enum CompletionItemKind {
     TypeParameter = 25,
 }
 
-#[derive(Debug, Serialize_repr, Deserialize_repr, PartialEq)]
+#[derive(Debug, Serialize_repr, Deserialize_repr, PartialEq, Clone, Copy)]
 #[repr(u8)]
 pub enum InsertTextFormat {
     PlainText = 1,
@@ -225,6 +271,7 @@ pub struct CompletionItemBuilder {
     pub insert_text_format: Option<InsertTextFormat>,
     pub additional_text_edits: Option<Vec<TextEdit>>,
     pub command: Option<Command>,
+    pub data: Option<LSPAny>,
 }
 
 impl CompletionItemBuilder {
@@ -247,7 +294,20 @@ impl CompletionItemBuilder {
     pub fn label_details(mut self, detail: &str) -> CompletionItemBuilder {
         self.label_details = Some(CompletionItemLabelDetails {
             detail: detail.to_string(),
+            description: None,
         });
+        self
+    }
+
+    /// Set both halves of the label details of the completion.
+    ///
+    /// Unlike [`CompletionItemBuilder::label_details`] this also sets the
+    /// `description`, the string rendered less prominently after the detail.
+    pub fn label_details_full(
+        mut self,
+        label_details: CompletionItemLabelDetails,
+    ) -> CompletionItemBuilder {
+        self.label_details = Some(label_details);
         self
     }
 
@@ -386,6 +446,15 @@ impl CompletionItemBuilder {
         self
     }
 
+    /// Set the data of the completion.
+    ///
+    /// A data entry field that is preserved on a completion item between
+    /// a completion and a completion resolve request.
+    pub fn data(mut self, data: LSPAny) -> CompletionItemBuilder {
+        self.data = Some(data);
+        self
+    }
+
     /// Build the completion item.
     /// **Panics** if the label has not been set.
     pub fn build(self) -> CompletionItem {
@@ -402,6 +471,7 @@ impl CompletionItemBuilder {
             insert_text_format: self.insert_text_format,
             additional_text_edits: self.additional_text_edits,
             command: self.command,
+            data: self.data,
         }
     }
 }
@@ -464,6 +534,7 @@ mod tests {
             kind: Some(CompletionItemKind::Snippet),
             insert_text_format: Some(InsertTextFormat::Snippet),
             additional_text_edits: None,
+            data: None,
         };
         let completion_list = CompletionList {
             is_incomplete: true,
@@ -475,5 +546,55 @@ mod tests {
         let expected_message = r#"{"jsonrpc":"2.0","id":1337,"result":{"isIncomplete":true,"items":[{"label":"SELECT","kind":15,"detail":"Select query","insertText":"SELECT ${1:*} WHERE {\n  $0\n}","insertTextFormat":2}]}}"#;
         let actual_message = serde_json::to_string(&completion_response).unwrap();
         assert_eq!(actual_message, expected_message);
+    }
+
+    #[test]
+    fn resolve_insert_text_format_moves_default_onto_items() {
+        let mut snippet = CompletionItem::new(
+            "SELECT",
+            None,
+            None,
+            "SELECT $0",
+            CompletionItemKind::Snippet,
+            None,
+        );
+        snippet.insert_text_format = Some(InsertTextFormat::PlainText);
+        let mut list = CompletionList {
+            is_incomplete: false,
+            item_defaults: Some(super::ItemDefaults {
+                commit_characters: None,
+                edit_range: None,
+                insert_text_format: Some(InsertTextFormat::Snippet),
+                insert_text_mode: Some(super::InsertTextMode::AsIs),
+                data: None,
+            }),
+            items: vec![
+                snippet,
+                CompletionItem::new(
+                    "ASK",
+                    None,
+                    None,
+                    "ASK $0",
+                    CompletionItemKind::Snippet,
+                    None,
+                ),
+            ],
+        };
+
+        list.resolve_insert_text_format();
+
+        // An item's own format wins over the default.
+        assert_eq!(
+            list.items[0].insert_text_format,
+            Some(InsertTextFormat::PlainText)
+        );
+        assert_eq!(
+            list.items[1].insert_text_format,
+            Some(InsertTextFormat::Snippet)
+        );
+        // Other defaults are kept.
+        let defaults = list.item_defaults.unwrap();
+        assert_eq!(defaults.insert_text_format, None);
+        assert_eq!(defaults.insert_text_mode, Some(super::InsertTextMode::AsIs));
     }
 }

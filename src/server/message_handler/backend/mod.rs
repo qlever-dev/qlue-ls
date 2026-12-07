@@ -5,8 +5,8 @@ use futures::lock::Mutex;
 use crate::server::{
     Server,
     lsp::{
-        AddBackendNotification, GetBackendRequest, GetBackendResponse, ListBackendsRequest,
-        ListBackendsResponse, PingBackendRequest, PingBackendResponse,
+        AddBackendRequest, AddBackendResponse, GetBackendRequest, GetBackendResponse,
+        ListBackendsRequest, ListBackendsResponse, PingBackendRequest, PingBackendResponse,
         UpdateDefaultBackendNotification,
         errors::{ErrorCode, LSPError},
     },
@@ -59,24 +59,23 @@ pub(super) async fn handle_ping_backend_request(
                 )),
         }?
     };
-    let health_check_url = &backend.health_check_url.as_ref().unwrap_or(&backend.url);
-    let available = check_server_availability(health_check_url).await;
+    let available = check_server_availability(&backend).await;
     server_rc
         .lock()
         .await
         .send_message(PingBackendResponse::new(request.get_id(), available))
 }
 
-#[tracing::instrument(skip_all, fields(backend = %request.params.name))]
-pub(super) async fn handle_add_backend_notification(
+#[tracing::instrument(skip_all, fields(id = %request.get_id(), backend = %request.params.name))]
+pub(super) async fn handle_add_backend_request(
     server_rc: Rc<Mutex<Server>>,
-    request: AddBackendNotification,
+    request: AddBackendRequest,
 ) -> Result<(), LSPError> {
     let mut server = server_rc.lock().await;
 
     server
         .state
-        .load_prefix_map(request.params.name.clone(), &request.params.prefix_map)?;
+        .load_prefix_map(request.params.name.clone(), &request.params.prefix_map);
     server.load_templates(&request.params.name, request.params.queries.clone())?;
     let backend_name = request.params.name.clone();
     let default = request.params.default;
@@ -84,7 +83,7 @@ pub(super) async fn handle_add_backend_notification(
     if default {
         server.state.set_default_backend(backend_name);
     }
-    Ok(())
+    server.send_message(AddBackendResponse::new(&request.base.id))
 }
 
 #[tracing::instrument(skip_all, fields(id = %request.get_id()))]

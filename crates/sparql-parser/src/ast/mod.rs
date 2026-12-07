@@ -10,27 +10,102 @@ pub struct QueryUnit {
 }
 
 impl QueryUnit {
+    /// WARNING: The `SelectQuery` is not necessarily the first child of the
+    ///          inner `Query` node: a non-empty `Prologue` precedes it.
     pub fn select_query(&self) -> Option<SelectQuery> {
-        SelectQuery::cast(
-            self.syntax
-                .first_child()?
-                .first_child_by_kind(&SelectQuery::can_cast)?,
-        )
-    }
-
-    pub fn strip_prologue(&self) -> Option<SyntaxNode> {
         self.syntax
+            .first_child()?
             .children()
-            .skip_while(|node| node.kind() == SyntaxKind::Prologue)
-            .next()
+            .find_map(SelectQuery::cast)
     }
 
     pub fn prologue(&self) -> Option<Prologue> {
-        Prologue::cast(
-            self.syntax
-                .first_child()?
-                .first_child_by_kind(&Prologue::can_cast)?,
-        )
+        self.syntax
+            .first_child()?
+            .children()
+            .find_map(Prologue::cast)
+    }
+
+    /// The first child of the unit that is not the `Prologue`.
+    ///
+    /// NOTE: The `Prologue` is a child of the inner `Query`/`Update` node, not
+    ///       of the unit itself, hence the `first_child()` hop.
+    pub fn strip_prologue(&self) -> Option<SyntaxNode> {
+        self.syntax
+            .first_child()?
+            .children()
+            .find(|node| node.kind() != SyntaxKind::Prologue)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct UpdateUnit {
+    syntax: SyntaxNode,
+}
+
+impl UpdateUnit {
+    /// The `Prologue` of the first `Update` in the unit.
+    ///
+    /// NOTE: Chained updates (`... ; ...`) nest an `Update` inside an `Update`,
+    ///       each carrying its own `Prologue`. This returns the outermost one.
+    pub fn prologue(&self) -> Option<Prologue> {
+        self.syntax
+            .first_child()?
+            .children()
+            .find_map(Prologue::cast)
+    }
+
+    /// The first child of the unit that is not the `Prologue`.
+    ///
+    /// NOTE: The `Prologue` is a child of the inner `Query`/`Update` node, not
+    ///       of the unit itself, hence the `first_child()` hop.
+    pub fn strip_prologue(&self) -> Option<SyntaxNode> {
+        self.syntax
+            .first_child()?
+            .children()
+            .find(|node| node.kind() != SyntaxKind::Prologue)
+    }
+
+    /// All `UpdateOne` nodes of the unit, in order.
+    pub fn update_ones(&self) -> Vec<SyntaxNode> {
+        self.preorder_find_kind(SyntaxKind::UpdateOne)
+    }
+}
+
+/// A parsed top level unit: either a query or an update.
+#[derive(Debug, PartialEq)]
+pub enum Unit {
+    Query(QueryUnit),
+    Update(UpdateUnit),
+}
+
+impl Unit {
+    pub fn prologue(&self) -> Option<Prologue> {
+        match self {
+            Unit::Query(query_unit) => query_unit.prologue(),
+            Unit::Update(update_unit) => update_unit.prologue(),
+        }
+    }
+
+    pub fn as_query(&self) -> Option<&QueryUnit> {
+        match self {
+            Unit::Query(query_unit) => Some(query_unit),
+            Unit::Update(_) => None,
+        }
+    }
+
+    pub fn as_update(&self) -> Option<&UpdateUnit> {
+        match self {
+            Unit::Update(update_unit) => Some(update_unit),
+            Unit::Query(_) => None,
+        }
+    }
+
+    pub fn strip_prologue(&self) -> Option<SyntaxNode> {
+        match self {
+            Unit::Query(query_unit) => query_unit.strip_prologue(),
+            Unit::Update(update_unit) => update_unit.strip_prologue(),
+        }
     }
 }
 
@@ -86,7 +161,8 @@ impl PrefixDeclaration {
     pub fn prefix(&self) -> Option<String> {
         Some(
             self.syntax
-                .first_child_or_token_by_kind(&|kind| kind == SyntaxKind::PNAME_NS)?
+                .children_with_tokens()
+                .find(|element| element.kind() == SyntaxKind::PNAME_NS)?
                 .to_string()
                 .split_once(":")
                 .expect("Every PNAME_NS should contain ':' at the end")
@@ -98,7 +174,8 @@ impl PrefixDeclaration {
     pub fn raw_uri_prefix(&self) -> Option<String> {
         let s = self
             .syntax
-            .first_child_or_token_by_kind(&|kind| kind == SyntaxKind::IRIREF)?
+            .children_with_tokens()
+            .find(|element| element.kind() == SyntaxKind::IRIREF)?
             .to_string();
         (s.len() >= 2).then_some(s[1..(s.len() - 1)].to_string())
     }
@@ -106,7 +183,8 @@ impl PrefixDeclaration {
     pub fn uri_prefix(&self) -> Option<String> {
         Some(
             self.syntax
-                .first_child_or_token_by_kind(&|kind| kind == SyntaxKind::IRIREF)?
+                .children_with_tokens()
+                .find(|element| element.kind() == SyntaxKind::IRIREF)?
                 .to_string(),
         )
     }
@@ -119,10 +197,18 @@ pub struct SelectQuery {
 
 impl SelectQuery {
     pub fn where_clause(&self) -> Option<WhereClause> {
-        WhereClause::cast(self.syntax.first_child_by_kind(&WhereClause::can_cast)?)
+        WhereClause::cast(
+            self.syntax
+                .children()
+                .find(|child| WhereClause::can_cast(child.kind()))?,
+        )
     }
     pub fn select_clause(&self) -> Option<SelectClause> {
-        SelectClause::cast(self.syntax.first_child_by_kind(&SelectClause::can_cast)?)
+        SelectClause::cast(
+            self.syntax
+                .children()
+                .find(|child| SelectClause::can_cast(child.kind()))?,
+        )
     }
     pub fn variables(&self) -> Vec<Var> {
         if let Some(where_clause) = self.where_clause() {
@@ -144,7 +230,22 @@ impl SelectQuery {
     }
 
     pub fn soulution_modifier(&self) -> Option<SolutionModifier> {
-        SolutionModifier::cast(self.syntax.last_child()?)
+        // WARNING: The `SolutionModifier` is not the last child of a sub select
+        //          with a trailing `ValuesClause`.
+        self.syntax.children().find_map(SolutionModifier::cast)
+    }
+
+    /// The trailing `VALUES` clause.
+    ///
+    /// NOTE: A sub select has its own `ValuesClause`, the one of a top level
+    ///       query is a sibling of the `SelectQuery` in the `Query` node.
+    pub fn values_clause(&self) -> Option<ValuesClause> {
+        match self.syntax.kind() {
+            SyntaxKind::SubSelect => Some(self.syntax.clone()),
+            _ => self.syntax.parent(),
+        }?
+        .children()
+        .find_map(ValuesClause::cast)
     }
 }
 
@@ -233,11 +334,19 @@ pub struct Expression {
 }
 
 impl Expression {
-    /// Returns the variable, if this expression consists of just a single variable.
+    /// Returns the variable, if this expression consists of just a single,
+    /// possibly bracketted, variable.
     pub fn as_var(&self) -> Option<Var> {
         // NOTE: A plain variable is wrapped in a chain of single-child expression nodes.
         let mut node = self.syntax.clone();
         while !Var::can_cast(node.kind()) {
+            // INFO: Redundant brackets, as in "((?a))", don't change the expression.
+            if node.kind() == SyntaxKind::BrackettedExpression {
+                node = node
+                    .children()
+                    .find(|child| child.kind() == SyntaxKind::Expression)?;
+                continue;
+            }
             let mut children = node.children_with_tokens().filter(|child| {
                 !matches!(child.kind(), SyntaxKind::WHITESPACE | SyntaxKind::Comment)
             });
@@ -250,11 +359,32 @@ impl Expression {
         Var::cast(node)
     }
 
+    /// Whether this expression contains an aggregate that belongs to it.
+    pub fn has_aggregate(&self) -> bool {
+        // NOTE: Aggregates inside a nested pattern, as in
+        //       "EXISTS { SELECT (COUNT(*) AS ?c) { ... } }", belong to the sub select.
+        let mut stack = vec![self.syntax.clone()];
+        while let Some(node) = stack.pop() {
+            match node.kind() {
+                SyntaxKind::Aggregate => return true,
+                SyntaxKind::GroupGraphPattern => {}
+                _ => stack.extend(node.children()),
+            }
+        }
+        false
+    }
+
+    /// The variables of this expression that are not inside an aggregate.
     pub fn unaggregated_variables(&self) -> Vec<Var> {
+        // NOTE: Variables inside a nested pattern, as in "EXISTS { ?s ?p ?o }",
+        //       belong to that pattern and are skipped.
         let mut res = vec![];
         let mut stack = vec![self.syntax.clone()];
         while let Some(node) = stack.pop() {
-            if node.kind() != SyntaxKind::Aggregate {
+            if !matches!(
+                node.kind(),
+                SyntaxKind::Aggregate | SyntaxKind::GroupGraphPattern
+            ) {
                 stack.extend(node.children());
             }
             if let Some(var) = Var::cast(node) {
@@ -352,6 +482,12 @@ pub struct InlineData {
     syntax: SyntaxNode,
 }
 
+/// The trailing `VALUES` clause of a query or sub select.
+#[derive(Debug, PartialEq, Clone)]
+pub struct ValuesClause {
+    syntax: SyntaxNode,
+}
+
 #[derive(Debug)]
 pub struct WhereClause {
     syntax: SyntaxNode,
@@ -401,14 +537,16 @@ pub struct GroupGraphPattern {
 impl GroupGraphPattern {
     pub fn triple_blocks(&self) -> Vec<TriplesBlock> {
         self.syntax()
-            .first_child_by_kind(&|kind| kind == SyntaxKind::GroupGraphPatternSub)
+            .children()
+            .find(|child| child.kind() == SyntaxKind::GroupGraphPatternSub)
             .map(|ggp| ggp.children().filter_map(TriplesBlock::cast).collect())
             .unwrap_or_default()
     }
 
     pub fn group_pattern_not_triples(&self) -> Vec<GraphPatternNotTriples> {
         self.syntax()
-            .first_child_by_kind(&|kind| kind == SyntaxKind::GroupGraphPatternSub)
+            .children()
+            .find(|child| child.kind() == SyntaxKind::GroupGraphPatternSub)
             .map(|ggp| {
                 ggp.children()
                     .filter_map(GraphPatternNotTriples::cast)
@@ -583,9 +721,7 @@ pub struct BlankPropertyList {
 impl BlankPropertyList {
     pub fn triple(&self) -> Option<Triple> {
         match self.syntax.kind() {
-            SyntaxKind::BlankNodePropertyListPath => {
-                todo!()
-            }
+            SyntaxKind::BlankNodePropertyListPath => self.syntax.ancestors().find_map(Triple::cast),
             SyntaxKind::BlankNodePropertyList => {
                 todo!()
             }
@@ -1229,9 +1365,20 @@ impl AstNode for GraphGraphPattern {
     }
 
     fn visible_variables(&self) -> Vec<Var> {
-        self.group_graph_pattern()
-            .map(|ggp| ggp.visible_variables())
-            .unwrap_or_default()
+        // NOTE: In `GRAPH ?g { ... }` the graph variable ?g is bound to the
+        //       named graph each solution was matched in.
+        self.syntax
+            .children()
+            .find(|child| child.kind() == SyntaxKind::VarOrIri)
+            .and_then(|child| child.first_child())
+            .and_then(Var::cast)
+            .into_iter()
+            .chain(
+                self.group_graph_pattern()
+                    .map(|ggp| ggp.visible_variables())
+                    .unwrap_or_default(),
+            )
+            .collect()
     }
 }
 
@@ -1334,25 +1481,54 @@ impl AstNode for InlineData {
     }
 
     fn visible_variables(&self) -> Vec<Var> {
-        self.syntax()
-            .last_child()
-            .and_then(|data_block| data_block.first_child())
-            .and_then(|inline_data| match inline_data.kind() {
-                SyntaxKind::InlineDataOneVar => inline_data
-                    .first_child()
-                    .and_then(Var::cast)
-                    .map(|var| vec![var]),
-                SyntaxKind::InlineDataFull => Some(
-                    inline_data
-                        .children_with_tokens()
-                        .take_while(|child| child.kind() != SyntaxKind::RParen)
-                        .filter_map(|child| child.into_node().and_then(Var::cast))
-                        .collect(),
-                ),
-                _ => None,
-            })
-            .unwrap_or_default()
+        data_block_variables(&self.syntax)
     }
+}
+
+impl AstNode for ValuesClause {
+    #[inline]
+    fn kind() -> SyntaxKind {
+        SyntaxKind::ValuesClause
+    }
+
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+
+    fn visible_variables(&self) -> Vec<Var> {
+        data_block_variables(&self.syntax)
+    }
+}
+
+/// The variables declared in the header of the `DataBlock` child of `node`.
+fn data_block_variables(node: &SyntaxNode) -> Vec<Var> {
+    node.children()
+        .find(|child| child.kind() == SyntaxKind::DataBlock)
+        .and_then(|data_block| data_block.first_child())
+        .and_then(|inline_data| match inline_data.kind() {
+            SyntaxKind::InlineDataOneVar => inline_data
+                .first_child()
+                .and_then(Var::cast)
+                .map(|var| vec![var]),
+            SyntaxKind::InlineDataFull => Some(
+                inline_data
+                    .children_with_tokens()
+                    .take_while(|child| child.kind() != SyntaxKind::RParen)
+                    .filter_map(|child| child.into_node().and_then(Var::cast))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 impl AstNode for SelectClause {
@@ -1505,6 +1681,64 @@ impl AstNode for QueryUnit {
         self.select_query()
             .map(|select_query| select_query.visible_variables())
             .unwrap_or_default()
+    }
+}
+
+impl AstNode for UpdateUnit {
+    #[inline]
+    fn kind() -> SyntaxKind {
+        SyntaxKind::UpdateUnit
+    }
+
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+
+    fn visible_variables(&self) -> Vec<Var> {
+        vec![]
+    }
+}
+
+impl AstNode for Unit {
+    #[inline]
+    fn kind() -> SyntaxKind {
+        SyntaxKind::QueryUnit
+    }
+
+    fn can_cast(kind: SyntaxKind) -> bool {
+        matches!(kind, SyntaxKind::QueryUnit | SyntaxKind::UpdateUnit)
+    }
+
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        match syntax.kind() {
+            SyntaxKind::QueryUnit => Some(Unit::Query(QueryUnit::cast(syntax)?)),
+            SyntaxKind::UpdateUnit => Some(Unit::Update(UpdateUnit::cast(syntax)?)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Unit::Query(query_unit) => query_unit.syntax(),
+            Unit::Update(update_unit) => update_unit.syntax(),
+        }
+    }
+
+    fn visible_variables(&self) -> Vec<Var> {
+        match self {
+            Unit::Query(query_unit) => query_unit.visible_variables(),
+            Unit::Update(update_unit) => update_unit.visible_variables(),
+        }
     }
 }
 

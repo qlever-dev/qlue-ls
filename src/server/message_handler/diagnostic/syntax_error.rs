@@ -13,14 +13,14 @@ use crate::server::{
         textdocument::{Range, TextDocumentItem},
     },
 };
-use ll_sparql_parser::{ast::QueryUnit, parse};
+use ll_sparql_parser::{ast::Unit, parse};
 
 pub static CODE: LazyLock<DiagnosticCode> =
     LazyLock::new(|| DiagnosticCode::String("syntax-error".to_string()));
 
 pub(super) fn diagnostics(
     document: &TextDocumentItem,
-    _query_unit: &QueryUnit,
+    _ast: &Unit,
     _server: &Server,
 ) -> Option<Vec<Diagnostic>> {
     let (_, errors) = parse(&document.text);
@@ -33,10 +33,47 @@ pub(super) fn diagnostics(
                     .expect("Parse error spans should be within the document"),
                 severity: DiagnosticSeverity::Error,
                 code: Some((*CODE).clone()),
+                code_description: None,
                 source: Some("Qlue-ls".to_string()),
                 message: error.message,
                 data: None,
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod test {
+    use super::{CODE, diagnostics};
+    use crate::server::{
+        lsp::diagnostic::DiagnosticSeverity, message_handler::diagnostic::test_utils::run,
+    };
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn triggered_by_invalid_query() {
+        let result = run(diagnostics, "SELECT * WHERE { ?s ?p }");
+        assert_eq!(result.len(), 1);
+        let diagnostic = &result[0];
+        assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
+        assert_eq!(diagnostic.code, Some((*CODE).clone()));
+    }
+
+    #[test]
+    fn triggered_only_once_for_multiple_errors() {
+        let result = run(diagnostics, "SELECT * WHERE { ?s ?p . ?a . ?b }");
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn not_triggered_by_valid_query() {
+        let result = run(diagnostics, "SELECT * WHERE { ?s ?p ?o }");
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn not_triggered_by_valid_update() {
+        let result = run(diagnostics, "INSERT DATA { <a> <b> <c> }");
+        assert!(result.is_empty());
+    }
 }

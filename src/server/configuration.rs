@@ -29,10 +29,11 @@
 //! - [`super::Server`]: Stores settings in `Server.settings`
 //! - [`super::message_handler::settings`]: Handles runtime settings changes
 
-use std::{collections::HashMap, fmt};
+use std::{collections::HashMap, fmt, sync::OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
 use config::{Config, ConfigError};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::server::lsp::{SparqlEngine, base_types::LSPAny};
@@ -229,10 +230,24 @@ impl Default for PrefixesSettings {
         }
     }
 }
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Replacement {
     pub pattern: String,
     pub replacement: String,
+    /// Cache for the compiled [`Self::pattern`].
+    ///
+    /// INFO: not part of the configuration format, it is skipped in both
+    /// directions and starts out empty.
+    #[serde(skip)]
+    regex: OnceLock<Regex>,
+}
+
+// NOTE: `Regex` has no `PartialEq`, and the cache is derived from `pattern`
+// anyway, so only the configured values take part in the comparison.
+impl PartialEq for Replacement {
+    fn eq(&self, other: &Self) -> bool {
+        self.pattern == other.pattern && self.replacement == other.replacement
+    }
 }
 
 impl Replacement {
@@ -240,7 +255,20 @@ impl Replacement {
         Self {
             pattern: pattern.to_string(),
             replacement: replacement.to_string(),
+            regex: OnceLock::new(),
         }
+    }
+
+    /// The compiled [`Self::pattern`], compiled once and cached afterwards.
+    ///
+    /// Returns an error for an invalid pattern. Patterns come from user
+    /// configuration, so this is a normal outcome and not a bug.
+    pub fn regex(&self) -> Result<&Regex, regex::Error> {
+        if let Some(regex) = self.regex.get() {
+            return Ok(regex);
+        }
+        let regex = Regex::new(&self.pattern)?;
+        Ok(self.regex.get_or_init(|| regex))
     }
 }
 
@@ -250,14 +278,73 @@ pub struct Replacements {
     pub object_variable: Vec<Replacement>,
 }
 
+impl Replacements {
+    /// Applies the configured `object_variable` replacements to `name`, in order.
+    ///
+    /// Each replacement is a regex `pattern` and a `replacement` string that may
+    /// reference capture groups (`$1`, ...). Replacements are applied
+    /// sequentially, so a later pattern sees the output of the earlier ones.
+    ///
+    /// WARNING: an invalid pattern is skipped with a warning, the remaining
+    /// replacements are still applied. Use [`Self::validate`] to reject invalid
+    /// patterns where they enter the server instead.
+    pub fn apply_object_variable(&self, name: &str) -> String {
+        let mut name = name.to_string();
+        for replacement in self.object_variable.iter() {
+            match replacement.regex() {
+                Ok(regex) => {
+                    name = regex
+                        .replace_all(&name, &replacement.replacement)
+                        .to_string();
+                }
+                Err(error) => tracing::warn!(
+                    "Skipping object variable replacement with invalid pattern \"{}\": {}",
+                    replacement.pattern,
+                    error
+                ),
+            }
+        }
+        name
+    }
+
+    /// Checks that every configured pattern compiles.
+    ///
+    /// Compiled patterns are cached, so a successful validation also warms the
+    /// cache for the following [`Self::apply_object_variable`] calls.
+    pub fn validate(&self) -> Result<(), String> {
+        for replacement in self.object_variable.iter() {
+            replacement.regex().map_err(|error| {
+                format!(
+                    "invalid objectVariable pattern \"{}\": {}",
+                    replacement.pattern, error
+                )
+            })?;
+        }
+        Ok(())
+    }
+}
+
 impl Default for Replacements {
     fn default() -> Self {
         Self {
             object_variable: vec![
+                // NOTE: strip the "has" prefix and the "edBy" suffix.
+                // These run before the camelCase split below, because they
+                // match on the camelCase boundary themselves.
                 Replacement::new(r"^has (\w+)", "$1"),
                 Replacement::new(r"^has([A-Z]\w*)", "$1"),
                 Replacement::new(r"^(\w+)edBy", "$1"),
-                Replacement::new(r"([^a-zA-Z0-9_])", ""),
+                // NOTE: turn camelCase boundaries into snake_case separators,
+                // so "birthDate" becomes "birth_date" and not "birthdate".
+                // INFO: `${1}` instead of `$1`, otherwise "$1_" would be read
+                // as a reference to a capture group named "1_".
+                Replacement::new(r"([a-z0-9])([A-Z])", "${1}_${2}"),
+                // NOTE: collapse runs of invalid characters into a single
+                // separator instead of dropping them, so multi word names keep
+                // their word boundaries.
+                Replacement::new(r"[^a-zA-Z0-9_]+", "_"),
+                // NOTE: a leading or trailing separator is never meaningful.
+                Replacement::new(r"^_+|_+$", ""),
             ],
         }
     }
@@ -310,6 +397,14 @@ impl Settings {
         match load_user_configuration() {
             Ok(settings) => {
                 tracing::info!("Loaded user configuration!!");
+                // NOTE: an invalid pattern does not invalidate the whole
+                // configuration file, it is skipped when the replacements are
+                // applied. Warn about it once here instead of on every
+                // completion request.
+                if let Some(Err(error)) = settings.replacements.as_ref().map(Replacements::validate)
+                {
+                    tracing::warn!("Ignoring a replacement from the user configuration: {error}");
+                }
                 settings
             }
             Err(error) => {
@@ -580,5 +675,285 @@ mod tests {
         assert_eq!(wikidata.name, "Wikidata");
         assert!(wikidata.default);
         assert_eq!(wikidata.queries.len(), 2);
+    }
+
+    // NOTE: object variable replacements
+
+    #[test]
+    fn test_default_replacements_are_valid_regexes() {
+        assert_eq!(Replacements::default().validate(), Ok(()));
+    }
+
+    #[test]
+    fn test_validate_reports_an_invalid_pattern() {
+        let replacements = Replacements {
+            object_variable: vec![
+                Replacement::new(r"^has(\w+)", "$1"),
+                Replacement::new(r"([unclosed", ""),
+            ],
+        };
+
+        let error = replacements
+            .validate()
+            .expect_err("an unparsable pattern should be reported");
+
+        assert!(
+            error.contains("([unclosed"),
+            "the error should name the offending pattern, got: {}",
+            error
+        );
+    }
+
+    #[test]
+    fn test_invalid_pattern_is_skipped_instead_of_panicking() {
+        let replacements = Replacements {
+            object_variable: vec![
+                Replacement::new(r"([unclosed", ""),
+                Replacement::new(r"^has(\w+)", "$1"),
+            ],
+        };
+
+        // WARNING: this used to panic.
+        assert_eq!(replacements.apply_object_variable("hasAuthor"), "Author");
+    }
+
+    #[test]
+    fn test_only_the_invalid_pattern_is_skipped() {
+        let replacements = Replacements {
+            object_variable: vec![
+                Replacement::new(r"^has(\w+)", "$1"),
+                Replacement::new(r"*nope", ""),
+                Replacement::new(r"Author", "Creator"),
+            ],
+        };
+
+        assert_eq!(replacements.apply_object_variable("hasAuthor"), "Creator");
+    }
+
+    #[test]
+    fn test_regex_is_compiled_once_and_cached() {
+        let replacement = Replacement::new(r"^has(\w+)", "$1");
+
+        let first = replacement.regex().expect("should compile");
+        let second = replacement.regex().expect("should compile");
+
+        assert!(
+            std::ptr::eq(first, second),
+            "the compiled pattern should be cached, not recompiled"
+        );
+    }
+
+    #[test]
+    fn test_invalid_regex_reports_an_error_every_time() {
+        let replacement = Replacement::new(r"([unclosed", "");
+
+        // INFO: nothing is cached for an invalid pattern, but it keeps failing
+        // in the same way instead of panicking.
+        assert!(replacement.regex().is_err());
+        assert!(replacement.regex().is_err());
+    }
+
+    #[test]
+    fn test_replacement_equality_ignores_the_compiled_cache() {
+        let uncompiled = Replacement::new(r"^has(\w+)", "$1");
+        let compiled = Replacement::new(r"^has(\w+)", "$1");
+        compiled.regex().expect("should compile");
+
+        assert_eq!(uncompiled, compiled);
+    }
+
+    #[test]
+    fn test_default_replacements_strip_has_prefix_camel_case() {
+        let replacements = Replacements::default();
+
+        assert_eq!(replacements.apply_object_variable("hasAuthor"), "Author");
+        assert_eq!(
+            replacements.apply_object_variable("hasBirthDate"),
+            "Birth_Date"
+        );
+        // INFO: a single trailing character is not an `\w*` match for `[A-Z]\w*`,
+        // but `[A-Z]` alone still matches because `\w*` may be empty.
+        assert_eq!(replacements.apply_object_variable("hasX"), "X");
+    }
+
+    #[test]
+    fn test_default_replacements_split_camel_case() {
+        let replacements = Replacements::default();
+
+        // INFO: lowercasing is not done here, `to_sparql_variable` does it.
+        assert_eq!(
+            replacements.apply_object_variable("birthDate"),
+            "birth_Date"
+        );
+        assert_eq!(
+            replacements.apply_object_variable("placeOfBirth"),
+            "place_Of_Birth"
+        );
+        // INFO: no lowercase-to-uppercase boundary, so acronyms stay intact.
+        assert_eq!(replacements.apply_object_variable("ISBN"), "ISBN");
+        assert_eq!(replacements.apply_object_variable("hasISBN"), "ISBN");
+    }
+
+    #[test]
+    fn test_default_replacements_strip_has_prefix_space_separated() {
+        let replacements = Replacements::default();
+
+        assert_eq!(replacements.apply_object_variable("has author"), "author");
+        // NOTE: `^has (\w+)` only captures the first word, the remaining words
+        // are joined by the separator collapsing of the later patterns.
+        assert_eq!(
+            replacements.apply_object_variable("has birth date"),
+            "birth_date"
+        );
+    }
+
+    #[test]
+    fn test_default_replacements_strip_ed_by_suffix() {
+        let replacements = Replacements::default();
+
+        assert_eq!(replacements.apply_object_variable("authoredBy"), "author");
+        assert_eq!(replacements.apply_object_variable("directedBy"), "direct");
+    }
+
+    #[test]
+    fn test_default_replacements_collapse_non_word_characters() {
+        let replacements = Replacements::default();
+
+        assert_eq!(
+            replacements.apply_object_variable("place of birth"),
+            "place_of_birth"
+        );
+        assert_eq!(replacements.apply_object_variable("part-of"), "part_of");
+        assert_eq!(
+            replacements.apply_object_variable("under_score"),
+            "under_score"
+        );
+        // NOTE: a run of invalid characters collapses into a single separator.
+        assert_eq!(
+            replacements.apply_object_variable("date  of - birth"),
+            "date_of_birth"
+        );
+    }
+
+    #[test]
+    fn test_default_replacements_trim_leading_and_trailing_separators() {
+        let replacements = Replacements::default();
+
+        // WARNING: without the trim, the collapsing above would leave a
+        // trailing "_" here.
+        assert_eq!(replacements.apply_object_variable("P31/P279*"), "P31_P279");
+        assert_eq!(replacements.apply_object_variable(" author "), "author");
+        assert_eq!(replacements.apply_object_variable("(author)"), "author");
+        // INFO: a name made up entirely of invalid characters collapses to
+        // nothing, `to_sparql_variable` turns that into "var".
+        assert_eq!(replacements.apply_object_variable("///"), "");
+    }
+
+    #[test]
+    fn test_default_replacements_leave_unmatched_names_untouched() {
+        let replacements = Replacements::default();
+
+        assert_eq!(replacements.apply_object_variable("author"), "author");
+        // INFO: "has" is only stripped as a prefix followed by a space or an
+        // uppercase letter, not as a bare word or a lowercase continuation.
+        assert_eq!(replacements.apply_object_variable("hasty"), "hasty");
+        assert_eq!(replacements.apply_object_variable("has"), "has");
+        // INFO: the "has" here is not a prefix, so only the camelCase split applies.
+        assert_eq!(
+            replacements.apply_object_variable("overhasAuthor"),
+            "overhas_Author"
+        );
+    }
+
+    #[test]
+    fn test_replacements_are_applied_in_order() {
+        // NOTE: the second replacement must see the output of the first.
+        let replacements = Replacements {
+            object_variable: vec![
+                Replacement::new(r"^has(\w+)", "$1"),
+                Replacement::new(r"^Author$", "creator"),
+            ],
+        };
+
+        assert_eq!(replacements.apply_object_variable("hasAuthor"), "creator");
+    }
+
+    #[test]
+    fn test_empty_replacements_are_a_no_op() {
+        let replacements = Replacements {
+            object_variable: vec![],
+        };
+
+        assert_eq!(replacements.apply_object_variable("hasAuthor"), "hasAuthor");
+    }
+
+    #[test]
+    fn test_replacements_deserialize_from_yaml() {
+        let yaml = r#"
+            objectVariable:
+              - pattern: "^has (\\w+)"
+                replacement: "$1"
+              - pattern: "Suffix$"
+                replacement: ""
+        "#;
+
+        let replacements: Replacements = parse_yaml(yaml);
+
+        assert_eq!(
+            replacements.object_variable,
+            vec![
+                Replacement::new(r"^has (\w+)", "$1"),
+                Replacement::new(r"Suffix$", ""),
+            ]
+        );
+        assert_eq!(
+            replacements.apply_object_variable("has authorSuffix"),
+            "author"
+        );
+    }
+
+    #[test]
+    fn test_settings_replacements_deserialize_from_yaml() {
+        let yaml = r#"
+            format: {}
+            completion: {}
+            replacements:
+              objectVariable:
+                - pattern: "^is(\\w+)"
+                  replacement: "$1"
+        "#;
+
+        let settings: Settings = parse_yaml(yaml);
+        let replacements = settings
+            .replacements
+            .expect("replacements should be deserialized");
+
+        assert_eq!(replacements.object_variable.len(), 1);
+        assert_eq!(replacements.apply_object_variable("isPartOf"), "PartOf");
+    }
+
+    #[test]
+    fn test_settings_default_includes_default_replacements() {
+        let settings = Settings::default();
+
+        assert_eq!(
+            settings.replacements,
+            Some(Replacements::default()),
+            "default settings should carry the default replacements"
+        );
+    }
+
+    #[test]
+    fn test_settings_without_replacements_key_is_none() {
+        let yaml = r#"
+            format: {}
+            completion: {}
+        "#;
+
+        let settings: Settings = parse_yaml(yaml);
+
+        // WARNING: an omitted `replacements` key disables replacements entirely,
+        // it does NOT fall back to `Replacements::default()`.
+        assert_eq!(settings.replacements, None);
     }
 }
