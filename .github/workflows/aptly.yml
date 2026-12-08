@@ -8,11 +8,6 @@ run-name: ${{ github.actor }} is adding qlue-ls to the aptly repos 📦
 
 on:
   workflow_dispatch:
-    inputs:
-      repos:
-        description: Space-separated aptly local repos to add the package to
-        type: string
-        default: "bookworm trixie jammy noble plucky questing resolute stonking"
   # TODO: temporary, to test the workflow before it is on the default branch.
   # Remove once done.
   push:
@@ -55,59 +50,38 @@ jobs:
     runs-on: ubuntu-latest
     environment: Test
     steps:
+      # INFO: only needed for the local aptly actions.
+      - name: Clone repository
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
       - name: Download package
         uses: actions/download-artifact@v8
         with:
           name: deb-package
           path: deb
-      - name: Upload and add to local repos
-        env:
-          APTLY_API: https://aptly.mundhahs.dev/api
-          APTLY_USER: ${{ secrets.APTLY_USER }}
-          APTLY_PASSWORD: ${{ secrets.APTLY_PASSWORD }}
-          # NOTE: `inputs` is empty for push runs, so fall back to all repos.
-          REPOS: ${{ inputs.repos || 'bookworm trixie jammy noble plucky questing resolute stonking' }}
-        run: |
-          set -euo pipefail
-          auth=(-u "$APTLY_USER:$APTLY_PASSWORD")
-
-          if [ -z "${REPOS// /}" ]; then
-            echo "::error::no repos given"
-            exit 1
-          fi
-
-          shopt -s nullglob
-          debs=(deb/*.deb)
-          if [ "${#debs[@]}" -ne 1 ]; then
-            echo "::error::expected exactly one .deb, found ${#debs[@]}"
-            exit 1
-          fi
-          deb=${debs[0]}
-          name=$(basename "$deb")
-
-          # Unique upload directory, removed again however the step ends.
-          dir="qlue-ls-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          trap 'curl -sS "${auth[@]}" -X DELETE "$APTLY_API/files/$dir" >/dev/null || true' EXIT
-
-          curl -sS --fail-with-body "${auth[@]}" -X POST -F "file=@$deb" "$APTLY_API/files/$dir"
-          echo
-
-          failed=0
-          for repo in $REPOS; do
-            # noRemove=1 keeps the upload so it can be added to the next repo.
-            if ! resp=$(curl -sS --fail-with-body "${auth[@]}" -X POST \
-                "$APTLY_API/repos/$repo/file/$dir/$name?noRemove=1"); then
-              echo "::error::adding $name to $repo failed: $resp"
-              failed=1
-              continue
-            fi
-            echo "$repo: $resp"
-            # INFO: aptly answers 200 even when it rejects the package, so the
-            # report has to be inspected.
-            if [ "$(jq '(.FailedFiles | length) + (.Report.Warnings | length)' <<<"$resp")" != 0 ] \
-               || [ "$(jq '.Report.Added | length' <<<"$resp")" = 0 ]; then
-              echo "::error::adding $name to $repo failed"
-              failed=1
-            fi
-          done
-          exit "$failed"
+      - name: Upload package
+        id: upload
+        uses: ./.github/actions/aptly-upload
+        with:
+          api-url: https://aptly.mundhahs.dev/api
+          username: ${{ secrets.APTLY_USER }}
+          password: ${{ secrets.APTLY_PASSWORD }}
+          files: deb/*.deb
+      - name: Add package to local repos
+        uses: ./.github/actions/aptly-add
+        with:
+          api-url: https://aptly.mundhahs.dev/api
+          username: ${{ secrets.APTLY_USER }}
+          password: ${{ secrets.APTLY_PASSWORD }}
+          directory: ${{ steps.upload.outputs.directory }}
+          repos: >-
+            bookworm
+            trixie
+            jammy
+            noble
+            plucky
+            questing
+            resolute
+            stonking

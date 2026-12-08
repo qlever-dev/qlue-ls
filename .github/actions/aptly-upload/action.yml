@@ -1,0 +1,69 @@
+name: aptly upload
+description: >
+  Upload files to an upload directory of an aptly REST API
+  (POST /api/files/:dir). Use `aptly-add` afterwards to add them to local repos.
+
+inputs:
+  api-url:
+    description: Base URL of the aptly REST API, e.g. https://aptly.example.com/api
+    required: true
+  username:
+    description: HTTP basic auth user
+    required: true
+  password:
+    description: HTTP basic auth password
+    required: true
+  files:
+    description: Files to upload; whitespace-separated paths or glob patterns
+    required: true
+  directory:
+    description: Upload directory on the server (defaults to a name unique to this run)
+    required: false
+    default: ""
+
+outputs:
+  directory:
+    description: Upload directory on the server that the files were uploaded to
+    value: ${{ steps.upload.outputs.directory }}
+
+runs:
+  using: composite
+  steps:
+    - id: upload
+      shell: bash
+      # NOTE: inputs go through `env` so they are never interpolated into the script.
+      env:
+        APTLY_API: ${{ inputs.api-url }}
+        APTLY_USER: ${{ inputs.username }}
+        APTLY_PASSWORD: ${{ inputs.password }}
+        FILES: ${{ inputs.files }}
+        DIRECTORY: ${{ inputs.directory }}
+      run: |
+        set -euo pipefail
+        if [ -z "$APTLY_USER" ] || [ -z "$APTLY_PASSWORD" ]; then
+          echo "::error::aptly credentials are empty"
+          exit 1
+        fi
+
+        dir=${DIRECTORY:-"$GITHUB_REPOSITORY_ID-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"}
+        if ! [[ $dir =~ ^[A-Za-z0-9._-]+$ ]] || [[ $dir == . || $dir == .. ]]; then
+          echo "::error::invalid upload directory '$dir'"
+          exit 1
+        fi
+
+        shopt -s nullglob
+        form=()
+        # Unquoted on purpose: split on whitespace and expand globs.
+        for f in $FILES; do
+          [ -f "$f" ] || { echo "::error::not a file: $f"; exit 1; }
+          form+=(-F "file=@$f")
+        done
+        if [ "${#form[@]}" -eq 0 ]; then
+          echo "::error::no files match '$FILES'"
+          exit 1
+        fi
+
+        curl -sS --fail-with-body -u "$APTLY_USER:$APTLY_PASSWORD" \
+          -X POST "${form[@]}" "${APTLY_API%/}/files/$dir"
+        echo
+        echo "directory=$dir" >> "$GITHUB_OUTPUT"

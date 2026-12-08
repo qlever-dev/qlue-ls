@@ -1,0 +1,102 @@
+name: aptly add
+description: >
+  Add packages from an upload directory of an aptly REST API to one or more
+  local repos (POST /api/repos/:name/file/:dir). Creates no snapshot and
+  publishes nothing.
+
+inputs:
+  api-url:
+    description: Base URL of the aptly REST API, e.g. https://aptly.example.com/api
+    required: true
+  username:
+    description: HTTP basic auth user
+    required: true
+  password:
+    description: HTTP basic auth password
+    required: true
+  directory:
+    description: Upload directory on the server, e.g. the `directory` output of `aptly-upload`
+    required: true
+  repos:
+    description: Local repos to add the packages to; whitespace-separated
+    required: true
+  file:
+    description: Only add this file from the upload directory (defaults to all files)
+    required: false
+    default: ""
+  force-replace:
+    description: Replace packages that conflict with ones already in a repo
+    required: false
+    default: "false"
+  cleanup:
+    description: Delete the upload directory on the server afterwards, also on failure
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # NOTE: inputs go through `env` so they are never interpolated into the script.
+      env:
+        APTLY_API: ${{ inputs.api-url }}
+        APTLY_USER: ${{ inputs.username }}
+        APTLY_PASSWORD: ${{ inputs.password }}
+        DIRECTORY: ${{ inputs.directory }}
+        REPOS: ${{ inputs.repos }}
+        FILE: ${{ inputs.file }}
+        FORCE_REPLACE: ${{ inputs.force-replace }}
+        CLEANUP: ${{ inputs.cleanup }}
+      run: |
+        set -euo pipefail
+        api=${APTLY_API%/}
+        auth=(-u "$APTLY_USER:$APTLY_PASSWORD")
+        valid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]] && [[ $1 != . && $1 != .. ]]; }
+
+        if [ -z "$APTLY_USER" ] || [ -z "$APTLY_PASSWORD" ]; then
+          echo "::error::aptly credentials are empty"
+          exit 1
+        fi
+        valid "$DIRECTORY" || { echo "::error::invalid upload directory '$DIRECTORY'"; exit 1; }
+        if [ -n "$FILE" ]; then
+          valid "$FILE" || { echo "::error::invalid file name '$FILE'"; exit 1; }
+        fi
+
+        if [ "$CLEANUP" = "true" ]; then
+          trap 'curl -sS "${auth[@]}" -X DELETE "$api/files/$DIRECTORY" >/dev/null || true' EXIT
+        fi
+
+        read -ra repos <<<"$REPOS"
+        if [ "${#repos[@]}" -eq 0 ]; then
+          echo "::error::no repos given"
+          exit 1
+        fi
+
+        # noRemove=1 keeps the upload so it can be added to the next repo.
+        query="noRemove=1"
+        [ "$FORCE_REPLACE" = "true" ] && query+="&forceReplace=1"
+        path=$DIRECTORY${FILE:+/$FILE}
+
+        failed=0
+        for repo in "${repos[@]}"; do
+          if ! valid "$repo"; then
+            echo "::error::invalid repo name '$repo'"
+            failed=1
+            continue
+          fi
+          if ! resp=$(curl -sS --fail-with-body "${auth[@]}" -X POST "$api/repos/$repo/file/$path?$query"); then
+            echo "::error::adding $path to $repo failed: $resp"
+            failed=1
+            continue
+          fi
+          echo "$repo: $resp"
+          # INFO: aptly answers 200 even when it rejects a package, e.g. one
+          # that conflicts with a package already in the repo, so the report
+          # has to be inspected.
+          if [ "$(jq '(.FailedFiles | length) + (.Report.Warnings | length)' <<<"$resp")" != 0 ] \
+             || [ "$(jq '.Report.Added | length' <<<"$resp")" = 0 ]; then
+            echo "::error::adding $path to $repo failed"
+            failed=1
+          fi
+        done
+        exit "$failed"
