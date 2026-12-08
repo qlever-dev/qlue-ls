@@ -139,7 +139,7 @@ jobs:
   publish-cratesio:
     name: 📦 publish to crates.io
     if: github.ref_type == 'tag'
-    needs: [build-npm, build-wheels, build-sdist]
+    needs: [build-npm, build-wheels, build-sdist, build-deb]
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -160,7 +160,7 @@ jobs:
   publish-npm:
     name: 📦 publish to npm
     if: github.ref_type == 'tag'
-    needs: [build-npm, build-wheels, build-sdist]
+    needs: [build-npm, build-wheels, build-sdist, build-deb]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -186,7 +186,7 @@ jobs:
   publish-pypi:
     name: 📦 publish to PyPI
     if: github.ref_type == 'tag'
-    needs: [build-npm, build-wheels, build-sdist]
+    needs: [build-npm, build-wheels, build-sdist, build-deb]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -206,7 +206,7 @@ jobs:
   publish-aptly:
     name: 📦 add to aptly repos
     if: github.ref_type == 'tag'
-    needs: [build-deb]
+    needs: [build-npm, build-wheels, build-sdist, build-deb]
     runs-on: ubuntu-latest
     environment: aptly
     steps:
