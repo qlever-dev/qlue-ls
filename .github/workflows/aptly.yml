@@ -1,0 +1,103 @@
+name: aptly
+run-name: ${{ github.actor }} is adding qlue-ls to the aptly repos 📦
+
+# NOTE: Builds the qlue-ls .deb, uploads it to the aptly repos. Snapshots and
+# publishing are required for the package to be publicly available.
+#
+# Requires the secrets `APTLY_USER` and `APTLY_PASSWORD` (HTTP basic auth).
+
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Space-separated aptly local repos to add the package to
+        type: string
+        default: "bookworm trixie jammy noble plucky questing resolute stonking"
+
+permissions:
+  contents: read
+
+jobs:
+  build-deb:
+    name: 🐧 build .deb
+    runs-on: ubuntu-latest
+    # NOTE: One .deb is is built against the oldest glibc among which also runs on newer distros.
+    container: ubuntu:22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates build-essential
+      - name: Clone repository
+        uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - name: cargo deb
+        run: cargo deb
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb-package
+          path: target/debian/*.deb
+          if-no-files-found: error
+
+  add-to-aptly:
+    name: 📦 add to aptly local repos
+    needs: build-deb
+    runs-on: ubuntu-latest
+    environment: Test
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: deb-package
+          path: deb
+      - name: Upload and add to local repos
+        env:
+          APTLY_API: https://aptly.mundhahs.dev/api
+          APTLY_USER: ${{ secrets.APTLY_USER }}
+          APTLY_PASSWORD: ${{ secrets.APTLY_PASSWORD }}
+          REPOS: ${{ inputs.repos }}
+        run: |
+          set -euo pipefail
+          auth=(-u "$APTLY_USER:$APTLY_PASSWORD")
+
+          shopt -s nullglob
+          debs=(deb/*.deb)
+          if [ "${#debs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one .deb, found ${#debs[@]}"
+            exit 1
+          fi
+          deb=${debs[0]}
+          name=$(basename "$deb")
+
+          # Unique upload directory, removed again however the step ends.
+          dir="qlue-ls-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'curl -sS "${auth[@]}" -X DELETE "$APTLY_API/files/$dir" >/dev/null || true' EXIT
+
+          curl -sS --fail-with-body "${auth[@]}" -X POST -F "file=@$deb" "$APTLY_API/files/$dir"
+          echo
+
+          failed=0
+          for repo in $REPOS; do
+            # noRemove=1 keeps the upload so it can be added to the next repo.
+            if ! resp=$(curl -sS --fail-with-body "${auth[@]}" -X POST \
+                "$APTLY_API/repos/$repo/file/$dir/$name?noRemove=1"); then
+              echo "::error::adding $name to $repo failed: $resp"
+              failed=1
+              continue
+            fi
+            echo "$repo: $resp"
+            # INFO: aptly answers 200 even when it rejects the package, so the
+            # report has to be inspected.
+            if [ "$(jq '(.FailedFiles | length) + (.Report.Warnings | length)' <<<"$resp")" != 0 ] \
+               || [ "$(jq '.Report.Added | length' <<<"$resp")" = 0 ]; then
+              echo "::error::adding $name to $repo failed"
+              failed=1
+            fi
+          done
+          exit "$failed"
