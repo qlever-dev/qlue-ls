@@ -13,6 +13,10 @@ on:
         description: Space-separated aptly local repos to add the package to
         type: string
         default: "bookworm trixie jammy noble plucky questing resolute stonking"
+  # TODO: temporary, to test the workflow before it is on the default branch.
+  # Remove once done.
+  push:
+    branches: [packaging]
 
 permissions:
   contents: read
@@ -61,10 +65,16 @@ jobs:
           APTLY_API: https://aptly.mundhahs.dev/api
           APTLY_USER: ${{ secrets.APTLY_USER }}
           APTLY_PASSWORD: ${{ secrets.APTLY_PASSWORD }}
-          REPOS: ${{ inputs.repos }}
+          # NOTE: `inputs` is empty for push runs, so fall back to all repos.
+          REPOS: ${{ inputs.repos || 'bookworm trixie jammy noble plucky questing resolute stonking' }}
         run: |
           set -euo pipefail
           auth=(-u "$APTLY_USER:$APTLY_PASSWORD")
+
+          if [ -z "${REPOS// /}" ]; then
+            echo "::error::no repos given"
+            exit 1
+          fi
 
           shopt -s nullglob
           debs=(deb/*.deb)
