@@ -1,7 +1,8 @@
 name: release
 run-name: ${{ github.actor }} is releasing ${{ github.ref_name }} 🚀
 
-# NOTE: Pushing a tag `vX.Y.Z` publishes qlue-ls to crates.io, npm and PyPI.
+# NOTE: Pushing a tag `vX.Y.Z` publishes qlue-ls to crates.io, npm and PyPI
+# and adds (but not publishes) the .deb to the packages.qlever.dev repos.
 # Running the workflow manually (workflow_dispatch) builds every package but
 # publishes nothing, which is useful to test the pipeline.
 #
@@ -105,6 +106,34 @@ jobs:
           name: wheel-sdist
           path: dist/
 
+  build-deb:
+    name: 🐧 build .deb
+    needs: [check-version, test]
+    runs-on: ubuntu-latest
+    # NOTE: One .deb is built against the oldest supported glibc, so it also runs on newer distros.
+    container: ubuntu:22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates build-essential
+      - name: Clone repository
+        uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - name: cargo deb
+        run: cargo deb
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb-package
+          path: target/debian/*.deb
+          if-no-files-found: error
+
   # NOTE: The publish jobs only start once every package has been built, so a
   # broken build never leaves the registries out of sync.
   publish-cratesio:
@@ -171,3 +200,48 @@ jobs:
           merge-multiple: true
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  # NOTE: Snapshots and publishing are still required for the package to be
+  # publicly available.
+  publish-aptly:
+    name: 📦 add to aptly repos
+    if: github.ref_type == 'tag'
+    needs: [build-deb]
+    runs-on: ubuntu-latest
+    environment: aptly
+    steps:
+      # INFO: only needed for the local aptly actions.
+      - name: Clone repository
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: deb-package
+          path: deb
+      - name: Upload package
+        id: upload
+        uses: ./.github/actions/aptly-upload
+        with:
+          api-url: https://aptly.mundhahs.dev/api
+          username: ${{ secrets.APTLY_USER }}
+          password: ${{ secrets.APTLY_PASSWORD }}
+          files: deb/*.deb
+      - name: Add package to local repos
+        uses: ./.github/actions/aptly-add
+        with:
+          api-url: https://aptly.mundhahs.dev/api
+          username: ${{ secrets.APTLY_USER }}
+          password: ${{ secrets.APTLY_PASSWORD }}
+          directory: ${{ steps.upload.outputs.directory }}
+          repos: >-
+            bookworm
+            trixie
+            jammy
+            noble
+            plucky
+            questing
+            resolute
+            stonking
