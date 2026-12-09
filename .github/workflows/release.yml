@@ -225,14 +225,14 @@ jobs:
         id: upload
         uses: ./.github/actions/aptly-upload
         with:
-          api-url: https://aptly.mundhahs.dev/api
+          api-url: https://packages.qlever.dev/mgt/api/
           username: ${{ secrets.APTLY_USER }}
           password: ${{ secrets.APTLY_PASSWORD }}
           files: deb/*.deb
       - name: Add package to local repos
         uses: ./.github/actions/aptly-add
         with:
-          api-url: https://aptly.mundhahs.dev/api
+          api-url: https://packages.qlever.dev/mgt/api/
           username: ${{ secrets.APTLY_USER }}
           password: ${{ secrets.APTLY_PASSWORD }}
           directory: ${{ steps.upload.outputs.directory }}
