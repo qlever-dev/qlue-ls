@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "qlue-ls"
-version = "3.13.2"
+version = "3.13.3"
 dependencies = [
  "clap",
  "config",
