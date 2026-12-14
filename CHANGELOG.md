@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- variable completions now keep umlauts, other non ASCII letters and emojis
+  instead of replacing them with `_`. `Größe` suggests `?größe` where it
+  previously suggested `?gr_e`, and `rust 🦀` suggests `?rust_🦀`. Characters
+  SPARQL does not allow in variable names are still dropped.
+- the `replacements.objectVariable` defaults now also strip the German `hat`
+  prefix, so `hatGeburtsDatum` suggests `?geburts_datum`. The `has`/`hat` prefix
+  and camelCase rules also work with non ASCII letters, for example `hasÄrzte`.
+- invalid characters in variable names are now cleaned up after the configured
+  `replacements.objectVariable` run, so custom replacements no longer need their
+  own cleanup rules. The two cleanup rules were removed from the defaults.
+
 ## [3.13.3] - 2026-12-14
 
 ### Added
