@@ -91,7 +91,7 @@ pub(super) struct InternalCompletionItem {
     uri: Option<String>,
     value: String,
     _filter_text: Option<String>,
-    score: Option<usize>,
+    score: Option<u64>,
     import_edit: Option<TextEdit>,
 }
 
@@ -291,7 +291,7 @@ pub(super) async fn fetch_online_completions(
         let label = binding
             .get("qls_label")
             .map_or(String::new(), |rdf_term| rdf_term.value().to_string());
-        let score = binding
+        let score: Option<u64> = binding
             .get("qls_count")
             .and_then(|rdf_term: &RDFTerm| rdf_term.value().parse().ok());
         // NOTE: This is the text the in editor filter uses.
@@ -621,7 +621,7 @@ pub(super) fn to_completion_items(
 ///
 /// `value` is the lexical form alone: the item's own label carries the literal
 /// as SPARQL writes it, quotes and tag included.
-fn literal_data(literal: &LiteralFacts, score: Option<usize>, description: Option<&str>) -> LSPAny {
+fn literal_data(literal: &LiteralFacts, score: Option<u64>, description: Option<&str>) -> LSPAny {
     let mut data = HashMap::from([
         ("kind".to_string(), LSPAny::String("literal".to_string())),
         ("value".to_string(), LSPAny::String(literal.value.clone())),
@@ -645,7 +645,7 @@ fn literal_data(literal: &LiteralFacts, score: Option<usize>, description: Optio
 fn entity_data(
     label: &str,
     alias: Option<&str>,
-    score: Option<usize>,
+    score: Option<u64>,
     uri: Option<&str>,
     description: Option<&str>,
 ) -> LSPAny {
@@ -673,8 +673,8 @@ fn insert_description(data: &mut HashMap<String, LSPAny>, description: Option<&s
     }
 }
 
-fn insert_score(data: &mut HashMap<String, LSPAny>, score: Option<usize>) {
-    if let Some(score) = score.and_then(|score| u32::try_from(score).ok()) {
+fn insert_score(data: &mut HashMap<String, LSPAny>, score: Option<u64>) {
+    if let Some(score) = score {
         data.insert("score".to_string(), LSPAny::Uinteger(score));
     }
 }

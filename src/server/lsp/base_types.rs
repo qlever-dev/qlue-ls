@@ -8,9 +8,9 @@ pub enum LSPAny {
     LSPObject(HashMap<String, LSPAny>),
     LSPArray(Vec<LSPAny>),
     String(String),
-    Uinteger(u32),
-    Integer(i32),
-    Decimal(f32),
+    Uinteger(u64),
+    Integer(i64),
+    Decimal(f64),
     Boolean(bool),
     Null,
 }

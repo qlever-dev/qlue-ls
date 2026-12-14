@@ -37,8 +37,14 @@ pub(crate) fn diagnostics(
                         .map(|triple| {
                             let range = triple.syntax().text_range();
                             LSPAny::LSPObject(HashMap::from_iter([
-                                ("start".to_string(), LSPAny::Uinteger(range.start().into())),
-                                ("end".to_string(), LSPAny::Uinteger(range.end().into())),
+                                (
+                                    "start".to_string(),
+                                    LSPAny::Uinteger(usize::from(range.start()) as u64),
+                                ),
+                                (
+                                    "end".to_string(),
+                                    LSPAny::Uinteger(usize::from(range.end()) as u64),
+                                ),
                             ]))
                         })
                         .collect(),

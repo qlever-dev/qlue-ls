@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for such variables.
 - variables of the trailing `VALUES` clause are no longer reported as ungrouped
   in a grouped query, since they are joined after the grouping.
+- completion scores (`?qls_count`) above 4 294 967 295 are no longer dropped.
+  Before, the WASM build ranked such items last, and every build sent them to
+  the client without a score.
+- a code action request whose diagnostic data holds a range with its start
+  after its end no longer crashes the server.
 
 ## [3.13.1] - 2026-10-19
 

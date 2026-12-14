@@ -203,7 +203,16 @@ fn extract_data(diagnostic: &Diagnostic) -> Option<SameSubjectData> {
                 let start = map.get("start");
                 let end = map.get("end");
                 if let (Some(LSPAny::Uinteger(start)), Some(LSPAny::Uinteger(end))) = (start, end) {
-                    res.push(TextRange::new(TextSize::new(*start), TextSize::new(*end)));
+                    // NOTE: The data round-trips through the client, so a range
+                    // that does not fit in 32 bits, or whose start lies past its
+                    // end (`TextRange::new` asserts on that), is rejected instead
+                    // of trusted.
+                    let start = TextSize::new(u32::try_from(*start).ok()?);
+                    let end = TextSize::new(u32::try_from(*end).ok()?);
+                    if start > end {
+                        return None;
+                    }
+                    res.push(TextRange::new(start, end));
                 } else {
                     return None;
                 }
