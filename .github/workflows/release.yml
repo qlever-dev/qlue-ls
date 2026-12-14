@@ -223,14 +223,14 @@ jobs:
           path: deb
       - name: Upload package
         id: upload
-        uses: ./.github/actions/aptly-upload
+        uses: qlever-dev/packaging-actions/aptly-upload
         with:
           api-url: https://packages.qlever.dev/mgt/api/
           username: ${{ secrets.APTLY_USER }}
           password: ${{ secrets.APTLY_PASSWORD }}
           files: deb/*.deb
       - name: Add package to local repos
-        uses: ./.github/actions/aptly-add
+        uses: qlever-dev/packaging-actions/aptly-add
         with:
           api-url: https://packages.qlever.dev/mgt/api/
           username: ${{ secrets.APTLY_USER }}
