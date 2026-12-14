@@ -328,23 +328,23 @@ impl Default for Replacements {
     fn default() -> Self {
         Self {
             object_variable: vec![
-                // NOTE: strip the "has" prefix and the "edBy" suffix.
-                // These run before the camelCase split below, because they
-                // match on the camelCase boundary themselves.
-                Replacement::new(r"^has (\w+)", "$1"),
-                Replacement::new(r"^has([A-Z]\w*)", "$1"),
+                // NOTE: strip the "has" prefix (German "hat") and the "edBy"
+                // suffix. These run before the camelCase split below, because
+                // they match on the camelCase boundary themselves.
+                // INFO: `\p{Lu}` instead of `[A-Z]`, so "hasÄrzte" is
+                // stripped as well.
+                Replacement::new(r"^(?:has|hat) (\w+)", "$1"),
+                Replacement::new(r"^(?:has|hat)(\p{Lu}\w*)", "$1"),
                 Replacement::new(r"^(\w+)edBy", "$1"),
                 // NOTE: turn camelCase boundaries into snake_case separators,
                 // so "birthDate" becomes "birth_date" and not "birthdate".
+                // INFO: Unicode classes, so "größeÄnderung" splits as well.
                 // INFO: `${1}` instead of `$1`, otherwise "$1_" would be read
                 // as a reference to a capture group named "1_".
-                Replacement::new(r"([a-z0-9])([A-Z])", "${1}_${2}"),
-                // NOTE: collapse runs of invalid characters into a single
-                // separator instead of dropping them, so multi word names keep
-                // their word boundaries.
-                Replacement::new(r"[^a-zA-Z0-9_]+", "_"),
-                // NOTE: a leading or trailing separator is never meaningful.
-                Replacement::new(r"^_+|_+$", ""),
+                Replacement::new(r"([\p{Ll}\p{N}])(\p{Lu})", "${1}_${2}"),
+                // NOTE: no cleanup of invalid characters here,
+                // `to_sparql_variable` turns them into separators, collapses
+                // and trims them, whatever replacements are configured.
             ],
         }
     }
@@ -771,9 +771,27 @@ mod tests {
             replacements.apply_object_variable("hasBirthDate"),
             "Birth_Date"
         );
-        // INFO: a single trailing character is not an `\w*` match for `[A-Z]\w*`,
-        // but `[A-Z]` alone still matches because `\w*` may be empty.
+        // INFO: a single trailing character is not an `\w*` match for `\p{Lu}\w*`,
+        // but `\p{Lu}` alone still matches because `\w*` may be empty.
         assert_eq!(replacements.apply_object_variable("hasX"), "X");
+        assert_eq!(replacements.apply_object_variable("hasÄrzte"), "Ärzte");
+    }
+
+    #[test]
+    fn test_default_replacements_strip_german_hat_prefix() {
+        let replacements = Replacements::default();
+
+        assert_eq!(replacements.apply_object_variable("hatAutor"), "Autor");
+        assert_eq!(
+            replacements.apply_object_variable("hatGeburtsDatum"),
+            "Geburts_Datum"
+        );
+        assert_eq!(replacements.apply_object_variable("hatÄrztin"), "Ärztin");
+        assert_eq!(replacements.apply_object_variable("hat Autor"), "Autor");
+        assert_eq!(
+            replacements.apply_object_variable("hat Ort der Geburt"),
+            "Ort der Geburt"
+        );
     }
 
     #[test]
@@ -795,15 +813,30 @@ mod tests {
     }
 
     #[test]
+    fn test_default_replacements_split_camel_case_beyond_ascii() {
+        let replacements = Replacements::default();
+
+        assert_eq!(
+            replacements.apply_object_variable("größeÄnderung"),
+            "größe_Änderung"
+        );
+        assert_eq!(
+            replacements.apply_object_variable("schönPreis"),
+            "schön_Preis"
+        );
+        assert_eq!(replacements.apply_object_variable("ÖlPreis"), "Öl_Preis");
+    }
+
+    #[test]
     fn test_default_replacements_strip_has_prefix_space_separated() {
         let replacements = Replacements::default();
 
         assert_eq!(replacements.apply_object_variable("has author"), "author");
         // NOTE: `^has (\w+)` only captures the first word, the remaining words
-        // are joined by the separator collapsing of the later patterns.
+        // are left alone, `to_sparql_variable` joins them later.
         assert_eq!(
             replacements.apply_object_variable("has birth date"),
-            "birth_date"
+            "birth date"
         );
     }
 
@@ -816,37 +849,14 @@ mod tests {
     }
 
     #[test]
-    fn test_default_replacements_collapse_non_word_characters() {
+    fn test_default_replacements_keep_non_ascii_characters() {
         let replacements = Replacements::default();
 
-        assert_eq!(
-            replacements.apply_object_variable("place of birth"),
-            "place_of_birth"
-        );
-        assert_eq!(replacements.apply_object_variable("part-of"), "part_of");
-        assert_eq!(
-            replacements.apply_object_variable("under_score"),
-            "under_score"
-        );
-        // NOTE: a run of invalid characters collapses into a single separator.
-        assert_eq!(
-            replacements.apply_object_variable("date  of - birth"),
-            "date_of_birth"
-        );
-    }
-
-    #[test]
-    fn test_default_replacements_trim_leading_and_trailing_separators() {
-        let replacements = Replacements::default();
-
-        // WARNING: without the trim, the collapsing above would leave a
-        // trailing "_" here.
-        assert_eq!(replacements.apply_object_variable("P31/P279*"), "P31_P279");
-        assert_eq!(replacements.apply_object_variable(" author "), "author");
-        assert_eq!(replacements.apply_object_variable("(author)"), "author");
-        // INFO: a name made up entirely of invalid characters collapses to
-        // nothing, `to_sparql_variable` turns that into "var".
-        assert_eq!(replacements.apply_object_variable("///"), "");
+        // NOTE: invalid characters are cleaned up by `to_sparql_variable`,
+        // the defaults must not touch them.
+        assert_eq!(replacements.apply_object_variable("Größe"), "Größe");
+        assert_eq!(replacements.apply_object_variable("rust 🦀"), "rust 🦀");
+        assert_eq!(replacements.apply_object_variable("P31/P279*"), "P31/P279*");
     }
 
     #[test]
@@ -854,10 +864,13 @@ mod tests {
         let replacements = Replacements::default();
 
         assert_eq!(replacements.apply_object_variable("author"), "author");
-        // INFO: "has" is only stripped as a prefix followed by a space or an
-        // uppercase letter, not as a bare word or a lowercase continuation.
+        // INFO: "has" and "hat" are only stripped as a prefix followed by a
+        // space or an uppercase letter, not as a bare word or a lowercase
+        // continuation.
         assert_eq!(replacements.apply_object_variable("hasty"), "hasty");
         assert_eq!(replacements.apply_object_variable("has"), "has");
+        assert_eq!(replacements.apply_object_variable("hatte"), "hatte");
+        assert_eq!(replacements.apply_object_variable("hat"), "hat");
         // INFO: the "has" here is not a prefix, so only the camelCase split applies.
         assert_eq!(
             replacements.apply_object_variable("overhasAuthor"),

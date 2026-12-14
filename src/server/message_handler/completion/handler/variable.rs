@@ -178,61 +178,69 @@ pub async fn completions(
 
 /// Transforms an arbitrary string into a valid SPARQL variable name.
 ///
-/// SPARQL variable names must:
-/// - Start with a letter (A-Z, a-z) or underscore
-/// - Contain only letters, digits, underscores
+/// SPARQL variable names (`VARNAME` in the SPARQL 1.1 grammar) must:
+/// - Start with a `PN_CHARS_U` character (letter, including most non ASCII
+///   letters like `ä` or `ß`, underscore) or a digit
+/// - Continue with `PN_CHARS_U`, digits, `·`, combining marks or `‿`/`⁀`
 /// - Be prefixed with '?' or '$'
 ///
 /// This function:
-/// - Removes the '?' or '$' prefix if present
-/// - Replaces invalid characters with underscores
-/// - Ensures the name starts with a valid character
+/// - Lowercases the name
+/// - Treats every character not allowed in a variable name as a word
+///   separator, this includes the '?' or '$' prefix
+/// - Joins the words with a single '_', so runs of separators collapse and
+///   leading or trailing ones disappear
+/// - Ensures the name starts with a valid character, falls back to "var"
 /// - Returns the variable name WITHOUT '?' or '$' prefix
 fn to_sparql_variable(s: &str) -> String {
-    if s.is_empty() {
-        return "var".to_string();
-    }
-
-    // NOTE: first pass: convert into snace_case
-    let s = &s
-        .trim()
+    let name = s
         .to_lowercase()
-        .replace([' ', '-', ',', '.', '(', ')', '$', '?'], " ")
-        .split_whitespace()
+        .split(|c: char| c == '_' || !is_varname_char(c))
+        .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join("_");
 
-    let mut result = String::new();
-    let mut chars = s.chars();
-
-    // Handle first character - must be letter or underscore
-    if let Some(first) = chars.next() {
-        if first.is_ascii_alphabetic() || first == '_' {
-            result.push(first);
-        } else if first.is_ascii_digit() {
-            // If starts with digit, prefix with underscore
-            result.push('_');
-            result.push(first);
-        } else {
-            // Replace invalid first char with underscore
-            result.push('_');
-        }
+    match name.chars().next() {
+        None => "var".to_string(),
+        // NOTE: a leading digit is valid SPARQL, but `?_2020` reads better
+        // than `?2020` and does not look like a number.
+        // INFO: `·`, combining marks and `‿`/`⁀` are only valid after the
+        // first character, they get the same prefix.
+        Some(first) if !is_pn_chars_u(first) => format!("_{name}"),
+        Some(_) => name,
     }
+}
 
-    // Process remaining characters
-    for c in chars {
-        if c.is_ascii_alphanumeric() || c == '_' {
-            result.push(c);
-        } else {
-            result.push('_');
-        }
-    }
+/// `PN_CHARS_BASE` from the SPARQL 1.1 grammar.
+fn is_pn_chars_base(c: char) -> bool {
+    matches!(c,
+        'A'..='Z'
+        | 'a'..='z'
+        | '\u{00C0}'..='\u{00D6}'
+        | '\u{00D8}'..='\u{00F6}'
+        | '\u{00F8}'..='\u{02FF}'
+        | '\u{0370}'..='\u{037D}'
+        | '\u{037F}'..='\u{1FFF}'
+        | '\u{200C}'..='\u{200D}'
+        | '\u{2070}'..='\u{218F}'
+        | '\u{2C00}'..='\u{2FEF}'
+        | '\u{3001}'..='\u{D7FF}'
+        | '\u{F900}'..='\u{FDCF}'
+        | '\u{FDF0}'..='\u{FFFD}'
+        | '\u{10000}'..='\u{EFFFF}'
+    )
+}
 
-    // Ensure we have at least some content
-    if result.is_empty() {
-        result.push_str("var");
-    }
-    result
+/// `PN_CHARS_U` from the SPARQL 1.1 grammar.
+fn is_pn_chars_u(c: char) -> bool {
+    c == '_' || is_pn_chars_base(c)
+}
+
+/// Any character allowed after the first one in `VARNAME`.
+fn is_varname_char(c: char) -> bool {
+    is_pn_chars_u(c)
+        || c.is_ascii_digit()
+        || matches!(c, '\u{00B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}')
 }
 
 #[cfg(test)]
@@ -266,13 +274,42 @@ mod tests {
         assert_eq!(to_sparql_variable(""), "var");
         assert_eq!(to_sparql_variable("   "), "var");
         assert_eq!(to_sparql_variable("2020"), "_2020");
-        assert_eq!(to_sparql_variable("_private"), "_private");
         assert_eq!(to_sparql_variable("a/b"), "a_b");
+        // INFO: combining marks are only valid after the first character.
+        assert_eq!(to_sparql_variable("\u{0301}a"), "_\u{0301}a");
+    }
+
+    #[test]
+    fn test_to_sparql_variable_keeps_unicode_letters() {
+        assert_eq!(to_sparql_variable("Größe"), "größe");
+        assert_eq!(to_sparql_variable("Ärzte über Öl"), "ärzte_über_öl");
+        assert_eq!(to_sparql_variable("ÄÖÜ"), "äöü");
+        assert_eq!(to_sparql_variable("café"), "café");
+        assert_eq!(to_sparql_variable("Ελληνικά"), "ελληνικά");
+        assert_eq!(to_sparql_variable("名前"), "名前");
+    }
+
+    #[test]
+    fn test_to_sparql_variable_keeps_emojis() {
+        assert_eq!(to_sparql_variable("🦀"), "🦀");
+        assert_eq!(to_sparql_variable("rust 🦀"), "rust_🦀");
+        // NOTE: some older emojis live in ranges SPARQL does not allow.
+        assert_eq!(to_sparql_variable("love ❤"), "love");
     }
 
     #[test]
     fn test_to_sparql_variable_trims_and_collapses_whitespace() {
         assert_eq!(to_sparql_variable("  date of  birth "), "date_of_birth");
+    }
+
+    #[test]
+    fn test_to_sparql_variable_collapses_and_trims_separators() {
+        assert_eq!(to_sparql_variable("date  of - birth"), "date_of_birth");
+        assert_eq!(to_sparql_variable("a // b"), "a_b");
+        assert_eq!(to_sparql_variable("under__score"), "under_score");
+        assert_eq!(to_sparql_variable("_private_"), "private");
+        assert_eq!(to_sparql_variable("(author)"), "author");
+        assert_eq!(to_sparql_variable("///"), "var");
     }
 
     #[test]
@@ -300,5 +337,16 @@ mod tests {
         assert_eq!(pipeline("///"), "var");
         assert_eq!(pipeline(""), "var");
         assert_eq!(pipeline("P31/P279*"), "p31_p279");
+    }
+
+    #[test]
+    fn test_pipeline_keeps_umlauts_and_emojis() {
+        assert_eq!(pipeline("Größe"), "größe");
+        assert_eq!(pipeline("hasGröße"), "größe");
+        assert_eq!(pipeline("größeÄnderung"), "größe_änderung");
+        assert_eq!(pipeline("has Ärzte über Öl"), "ärzte_über_öl");
+        assert_eq!(pipeline("hatGeburtsDatum"), "geburts_datum");
+        assert_eq!(pipeline("hat Ort der Geburt"), "ort_der_geburt");
+        assert_eq!(pipeline("rust 🦀"), "rust_🦀");
     }
 }
