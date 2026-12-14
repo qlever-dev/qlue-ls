@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- qlue-ls is now packaged as a `.deb` for Debian (bookworm, trixie) and Ubuntu
+  (jammy, noble, plucky, questing), distributed through the
+  `packages.qlever.dev` apt repositories.
+
 ## [3.13.2] - 2026-12-14
 
 ### Added
