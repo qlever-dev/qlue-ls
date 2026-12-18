@@ -111,7 +111,7 @@ jobs:
     needs: [check-version, test]
     runs-on: ubuntu-latest
     # NOTE: One .deb is built against the oldest supported glibc, so it also runs on newer distros.
-    container: ubuntu:22.04
+    container: ubuntu:26.04
     steps:
       - name: Install build dependencies
         run: |
