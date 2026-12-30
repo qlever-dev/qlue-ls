@@ -7,6 +7,7 @@ use crate::server::sparql_operations::ConnectionError;
 use crate::server::sparql_operations::HttpError;
 use crate::server::sparql_operations::SparqlRequestError;
 use crate::server::sparql_operations::utils::add_limit_offset_to_query;
+use crate::server::sparql_operations::utils::apply_limit_offset_to_result;
 use crate::server::sparql_operations::utils::health_check_url;
 use crate::sparql::results::SparqlResult;
 use futures::lock::Mutex;
@@ -32,8 +33,10 @@ pub(crate) async fn execute_query(
     if lazy {
         tracing::warn!("Lazy Query execution is not implemented for non wasm targets");
     }
+    let mut rewritten = false;
     if let Some(new_query) = add_limit_offset_to_query(&query, limit, offset) {
         query = new_query;
+        rewritten = true;
     }
 
     let request = match method {
@@ -90,10 +93,13 @@ pub(crate) async fn execute_query(
         });
     }
 
-    let result = response
+    let mut result = response
         .json::<SparqlResult>()
         .await
         .map_err(|err| SparqlRequestError::Deserialization(err.to_string()))?;
+    if !rewritten {
+        apply_limit_offset_to_result(&mut result, limit, offset);
+    }
     Ok(Some(result))
 }
 

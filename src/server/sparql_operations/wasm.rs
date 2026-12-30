@@ -8,6 +8,7 @@ use crate::server::lsp::SparqlEngine;
 use crate::server::sparql_operations::ConnectionError;
 use crate::server::sparql_operations::SparqlRequestError;
 use crate::server::sparql_operations::utils::add_limit_offset_to_query;
+use crate::server::sparql_operations::utils::apply_limit_offset_to_result;
 use crate::server::sparql_operations::utils::health_check_url;
 use crate::sparql::results::RDFTerm;
 use crate::sparql::results::{SparqlResult, SparqlResultsBody};
@@ -381,8 +382,10 @@ pub(crate) async fn execute_query(
 
     // NOTE: Non-lazy POST execution paginates by rewriting the query;
     // the lazy reader handles limit/offset itself, so we leave the query alone.
+    let mut rewritten = false;
     if !lazy && let Some(new_query) = add_limit_offset_to_query(&query, limit, offset) {
         query = new_query;
+        rewritten = true;
     }
     let request = build_query_request(
         &url, &query, &method, limit, offset, &engine, query_id, &opts,
@@ -413,8 +416,11 @@ pub(crate) async fn execute_query(
         Ok(None)
     } else {
         let text = read_reponse_body_as_text(resp).await?;
-        let result = serde_json::from_str(&text)
+        let mut result = serde_json::from_str(&text)
             .map_err(|err| SparqlRequestError::Deserialization(err.to_string()))?;
+        if !rewritten {
+            apply_limit_offset_to_result(&mut result, limit, offset);
+        }
         Ok(Some(result))
     }
 }

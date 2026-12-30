@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- paginated query execution no longer returns the first rows again when the
+  query can not be rewritten with `LIMIT` and `OFFSET`, for example because it
+  uses QLever's `WITH %name AS { ... }`. The requested rows are now cut out of
+  the response instead.
+
 ## [3.14.0] - 2026-12-14
 
 ### Changed
