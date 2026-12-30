@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- the result of a `DESCRIBE` query is now requested and shown as triples, like
+  the result of a `CONSTRUCT` query. So far it was requested as
+  `application/sparql-results+json`, which QLever does not provide for
+  `DESCRIBE`, so no result was shown.
+
 ## [3.14.0] - 2026-12-14
 
 ### Changed

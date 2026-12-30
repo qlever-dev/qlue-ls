@@ -24,11 +24,13 @@ pub(super) async fn handle_execute_query_request(
     engine: Option<SparqlEngine>,
 ) -> Result<(), LSPError> {
     match guess_query_type(&query) {
-        Some(QueryType::SelectQuery | QueryType::DescribeQuery) => {
+        Some(QueryType::SelectQuery) => {
             handle_normal_query(server_rc, request, url, query, engine).await
         }
         Some(QueryType::AskQuery) => handle_ask_query(server_rc, request, url, query, engine).await,
-        Some(QueryType::ConstructQuery) => {
+        // NOTE: The result of a DESCRIBE query is a set of triples, like that of a
+        // CONSTRUCT query.
+        Some(QueryType::ConstructQuery | QueryType::DescribeQuery) => {
             handle_construct_query(server_rc, request, url, query, engine).await
         }
         None => {
