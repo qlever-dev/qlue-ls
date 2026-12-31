@@ -174,7 +174,8 @@ fn match_token_kind(kind: SyntaxKind) -> Option<SemanticTokenTypes> {
             | SyntaxKind::a
             | SyntaxKind::True
             | SyntaxKind::False
-            | SyntaxKind::NIL => Some(SemanticTokenTypes::Keyword),
+            | SyntaxKind::NIL
+            | SyntaxKind::INCLUDE => Some(SemanticTokenTypes::Keyword),
 
             // Built-in functions
             SyntaxKind::FILTER
