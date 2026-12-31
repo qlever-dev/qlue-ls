@@ -43,6 +43,7 @@ impl Rule {
             SyntaxKind::QueryUnit => Some(Rule::Node(SyntaxKind::Query)),
             SyntaxKind::Query => Some(Rule::Seq(vec![
                 Rule::Node(SyntaxKind::Prologue),
+                Rule::Rep(Box::new(Rule::Node(SyntaxKind::NamedSubqueryDefinition))),
                 Rule::Alt(vec![
                     Rule::Node(SyntaxKind::SelectQuery),
                     Rule::Node(SyntaxKind::ConstructQuery),
@@ -56,6 +57,12 @@ impl Rule {
                 Rule::Node(SyntaxKind::PrefixDecl),
                 Rule::Node(SyntaxKind::VersionDecl),
             ])))),
+            SyntaxKind::NamedSubqueryDefinition => Some(Rule::Seq(vec![
+                Rule::Token(SyntaxKind::WITH),
+                Rule::Token(SyntaxKind::NAMED_SUBQUERY_NAME),
+                Rule::Token(SyntaxKind::AS),
+                Rule::Node(SyntaxKind::GroupGraphPattern),
+            ])),
             SyntaxKind::SelectQuery => Some(Rule::Seq(vec![
                 Rule::Node(SyntaxKind::SelectClause),
                 Rule::Rep(Box::new(Rule::Node(SyntaxKind::DatasetClause))),
@@ -104,6 +111,14 @@ impl Rule {
                 Rule::Token(SyntaxKind::VALUES),
                 Rule::Node(SyntaxKind::DataBlock),
             ])))),
+            SyntaxKind::GroupGraphPattern => Some(Rule::Seq(vec![
+                Rule::Token(SyntaxKind::LCurly),
+                Rule::Alt(vec![
+                    Rule::Node(SyntaxKind::SubSelect),
+                    Rule::Node(SyntaxKind::GroupGraphPatternSub),
+                ]),
+                Rule::Token(SyntaxKind::RCurly),
+            ])),
             SyntaxKind::UpdateUnit => Some(Rule::Node(SyntaxKind::Update)),
             SyntaxKind::Update => Some(Rule::Seq(vec![
                 Rule::Node(SyntaxKind::Prologue),
@@ -217,14 +232,6 @@ impl Rule {
             SyntaxKind::iri => Some(Rule::Alt(vec![
                 Rule::Token(SyntaxKind::IRIREF),
                 Rule::Node(SyntaxKind::PrefixedName),
-            ])),
-            SyntaxKind::GroupGraphPattern => Some(Rule::Seq(vec![
-                Rule::Token(SyntaxKind::LCurly),
-                Rule::Alt(vec![
-                    Rule::Node(SyntaxKind::SubSelect),
-                    Rule::Node(SyntaxKind::GroupGraphPatternSub),
-                ]),
-                Rule::Token(SyntaxKind::RCurly),
             ])),
             SyntaxKind::GroupClause => Some(Rule::Seq(vec![
                 Rule::Token(SyntaxKind::GROUP),
@@ -867,6 +874,7 @@ impl Rule {
                 Rule::Node(SyntaxKind::Filter),
                 Rule::Node(SyntaxKind::Bind),
                 Rule::Node(SyntaxKind::InlineData),
+                Rule::Node(SyntaxKind::IncludeClause),
             ])),
             SyntaxKind::TriplesSameSubjectPath => Some(Rule::Alt(vec![
                 Rule::Seq(vec![
@@ -942,6 +950,10 @@ impl Rule {
             SyntaxKind::InlineData => Some(Rule::Seq(vec![
                 Rule::Token(SyntaxKind::VALUES),
                 Rule::Node(SyntaxKind::DataBlock),
+            ])),
+            SyntaxKind::IncludeClause => Some(Rule::Seq(vec![
+                Rule::Token(SyntaxKind::INCLUDE),
+                Rule::Token(SyntaxKind::NAMED_SUBQUERY_NAME),
             ])),
             SyntaxKind::InlineDataOneVar => Some(Rule::Seq(vec![
                 Rule::Node(SyntaxKind::Var),

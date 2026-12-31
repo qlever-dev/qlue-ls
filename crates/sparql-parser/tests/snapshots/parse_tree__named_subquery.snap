@@ -1,0 +1,81 @@
+---
+source: tests/parse_tree.rs
+expression: "check_query(\"WITH %a AS { ?s ?p ?o } SELECT ?s WHERE { { SELECT ?s WHERE { INCLUDE %a } } }\")"
+---
+QueryUnit@0..78
+  Query@0..78
+    NamedSubqueryDefinition@0..23
+      WITH@0..4 "WITH"
+      WHITESPACE@4..5 " "
+      NAMED_SUBQUERY_NAME@5..7 "%a"
+      WHITESPACE@7..8 " "
+      AS@8..10 "AS"
+      WHITESPACE@10..11 " "
+      GroupGraphPattern@11..23
+        LCurly@11..12 "{"
+        WHITESPACE@12..13 " "
+        GroupGraphPatternSub@13..21
+          TriplesBlock@13..21
+            TriplesSameSubjectPath@13..21
+              VarOrTerm@13..15
+                Var@13..15
+                  VAR1@13..15 "?s"
+              WHITESPACE@15..16 " "
+              PropertyListPathNotEmpty@16..21
+                VerbSimple@16..18
+                  Var@16..18
+                    VAR1@16..18 "?p"
+                WHITESPACE@18..19 " "
+                ObjectListPath@19..21
+                  ObjectPath@19..21
+                    GraphNodePath@19..21
+                      VarOrTerm@19..21
+                        Var@19..21
+                          VAR1@19..21 "?o"
+        WHITESPACE@21..22 " "
+        RCurly@22..23 "}"
+    WHITESPACE@23..24 " "
+    SelectQuery@24..78
+      SelectClause@24..33
+        SELECT@24..30 "SELECT"
+        WHITESPACE@30..31 " "
+        Var@31..33
+          VAR1@31..33 "?s"
+      WHITESPACE@33..34 " "
+      WhereClause@34..78
+        WHERE@34..39 "WHERE"
+        WHITESPACE@39..40 " "
+        GroupGraphPattern@40..78
+          LCurly@40..41 "{"
+          WHITESPACE@41..42 " "
+          GroupGraphPatternSub@42..76
+            GraphPatternNotTriples@42..76
+              GroupOrUnionGraphPattern@42..76
+                GroupGraphPattern@42..76
+                  LCurly@42..43 "{"
+                  WHITESPACE@43..44 " "
+                  SubSelect@44..74
+                    SelectClause@44..53
+                      SELECT@44..50 "SELECT"
+                      WHITESPACE@50..51 " "
+                      Var@51..53
+                        VAR1@51..53 "?s"
+                    WHITESPACE@53..54 " "
+                    WhereClause@54..74
+                      WHERE@54..59 "WHERE"
+                      WHITESPACE@59..60 " "
+                      GroupGraphPattern@60..74
+                        LCurly@60..61 "{"
+                        WHITESPACE@61..62 " "
+                        GroupGraphPatternSub@62..72
+                          GraphPatternNotTriples@62..72
+                            IncludeClause@62..72
+                              INCLUDE@62..69 "INCLUDE"
+                              WHITESPACE@69..70 " "
+                              NAMED_SUBQUERY_NAME@70..72 "%a"
+                        WHITESPACE@72..73 " "
+                        RCurly@73..74 "}"
+                  WHITESPACE@74..75 " "
+                  RCurly@75..76 "}"
+          WHITESPACE@76..77 " "
+          RCurly@77..78 "}"

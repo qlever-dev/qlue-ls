@@ -14,10 +14,17 @@ pub(super) fn parse_QueryUnit(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::QueryUnit);
 }
-/// [1] Query -> Prologue (SelectQuery | ConstructQuery | DescribeQuery | AskQuery) ValuesClause
+/// [1] Query -> Prologue NamedSubqueryDefinition* (SelectQuery | ConstructQuery | DescribeQuery | AskQuery) ValuesClause
 pub(super) fn parse_Query(p: &mut Parser) {
     let marker = p.open();
     parse_Prologue(p);
+    while [SyntaxKind::WITH].contains(&p.nth(0)) {
+        let checkpoint = p.pos();
+        parse_NamedSubqueryDefinition(p);
+        if p.pos() == checkpoint {
+            break;
+        }
+    }
     match p.nth(0) {
         SyntaxKind::SELECT => {
             parse_SelectQuery(p);
@@ -87,7 +94,16 @@ pub(super) fn parse_Prologue(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::Prologue);
 }
-/// [3] SelectQuery -> SelectClause DatasetClause* WhereClause SolutionModifier
+/// [3] NamedSubqueryDefinition -> 'WITH' 'NAMED_SUBQUERY_NAME' 'AS' GroupGraphPattern
+pub(super) fn parse_NamedSubqueryDefinition(p: &mut Parser) {
+    let marker = p.open();
+    p.expect(SyntaxKind::WITH);
+    p.expect(SyntaxKind::NAMED_SUBQUERY_NAME);
+    p.expect(SyntaxKind::AS);
+    parse_GroupGraphPattern(p);
+    p.close(marker, SyntaxKind::NamedSubqueryDefinition);
+}
+/// [4] SelectQuery -> SelectClause DatasetClause* WhereClause SolutionModifier
 pub(super) fn parse_SelectQuery(p: &mut Parser) {
     let marker = p.open();
     parse_SelectClause(p);
@@ -108,7 +124,7 @@ pub(super) fn parse_SelectQuery(p: &mut Parser) {
     parse_SolutionModifier(p);
     p.close(marker, SyntaxKind::SelectQuery);
 }
-/// [4] ConstructQuery -> 'CONSTRUCT' (ConstructTemplate DatasetClause* WhereClause SolutionModifier | DatasetClause* 'WHERE' '{' TriplesTemplate? '}' SolutionModifier)
+/// [5] ConstructQuery -> 'CONSTRUCT' (ConstructTemplate DatasetClause* WhereClause SolutionModifier | DatasetClause* 'WHERE' '{' TriplesTemplate? '}' SolutionModifier)
 pub(super) fn parse_ConstructQuery(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::CONSTRUCT);
@@ -206,7 +222,7 @@ pub(super) fn parse_ConstructQuery(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ConstructQuery);
 }
-/// [5] DescribeQuery -> 'DESCRIBE' (VarOrIri VarOrIri* | '*') DatasetClause* WhereClause? SolutionModifier
+/// [6] DescribeQuery -> 'DESCRIBE' (VarOrIri VarOrIri* | '*') DatasetClause* WhereClause? SolutionModifier
 pub(super) fn parse_DescribeQuery(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DESCRIBE);
@@ -294,7 +310,7 @@ pub(super) fn parse_DescribeQuery(p: &mut Parser) {
     parse_SolutionModifier(p);
     p.close(marker, SyntaxKind::DescribeQuery);
 }
-/// [6] AskQuery -> 'ASK' DatasetClause* WhereClause SolutionModifier
+/// [7] AskQuery -> 'ASK' DatasetClause* WhereClause SolutionModifier
 pub(super) fn parse_AskQuery(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::ASK);
@@ -315,7 +331,7 @@ pub(super) fn parse_AskQuery(p: &mut Parser) {
     parse_SolutionModifier(p);
     p.close(marker, SyntaxKind::AskQuery);
 }
-/// [7] ValuesClause -> ('VALUES' DataBlock)?
+/// [8] ValuesClause -> ('VALUES' DataBlock)?
 pub(super) fn parse_ValuesClause(p: &mut Parser) {
     if !p.at_any(&[SyntaxKind::VALUES]) {
         return;
@@ -327,7 +343,67 @@ pub(super) fn parse_ValuesClause(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::ValuesClause);
 }
-/// [8] UpdateUnit -> Update
+/// [9] GroupGraphPattern -> '{' (SubSelect | GroupGraphPatternSub) '}'
+pub(super) fn parse_GroupGraphPattern(p: &mut Parser) {
+    let marker = p.open();
+    p.expect(SyntaxKind::LCurly);
+    match p.nth(0) {
+        SyntaxKind::SELECT => {
+            parse_SubSelect(p);
+        }
+        SyntaxKind::IRIREF
+        | SyntaxKind::PNAME_NS
+        | SyntaxKind::STRING_LITERAL1
+        | SyntaxKind::STRING_LITERAL2
+        | SyntaxKind::LParen
+        | SyntaxKind::LCurly
+        | SyntaxKind::INTEGER
+        | SyntaxKind::VALUES
+        | SyntaxKind::GRAPH
+        | SyntaxKind::INCLUDE
+        | SyntaxKind::OPTIONAL
+        | SyntaxKind::SERVICE
+        | SyntaxKind::BIND
+        | SyntaxKind::NIL
+        | SyntaxKind::MINUS
+        | SyntaxKind::FILTER
+        | SyntaxKind::LBrack
+        | SyntaxKind::DoubleLess
+        | SyntaxKind::DoubleLessLParen
+        | SyntaxKind::VAR1
+        | SyntaxKind::VAR2
+        | SyntaxKind::DECIMAL
+        | SyntaxKind::DOUBLE
+        | SyntaxKind::INTEGER_POSITIVE
+        | SyntaxKind::DECIMAL_POSITIVE
+        | SyntaxKind::DOUBLE_POSITIVE
+        | SyntaxKind::INTEGER_NEGATIVE
+        | SyntaxKind::DECIMAL_NEGATIVE
+        | SyntaxKind::DOUBLE_NEGATIVE
+        | SyntaxKind::True
+        | SyntaxKind::False
+        | SyntaxKind::STRING_LITERAL_LONG1
+        | SyntaxKind::STRING_LITERAL_LONG2
+        | SyntaxKind::PNAME_LN
+        | SyntaxKind::BLANK_NODE_LABEL
+        | SyntaxKind::ANON => {
+            parse_GroupGraphPatternSub(p);
+        }
+        SyntaxKind::Eof => {
+            p.close(marker, SyntaxKind::GroupGraphPattern);
+            let marker = p.open();
+            p.close(marker, SyntaxKind::Error);
+            return;
+        }
+        _ => {}
+    };
+    if !p.at_any(&[SyntaxKind::RCurly]) && !p.eof() {
+        p.error_until(vec![SyntaxKind::RCurly], &[SyntaxKind::RCurly]);
+    }
+    p.expect(SyntaxKind::RCurly);
+    p.close(marker, SyntaxKind::GroupGraphPattern);
+}
+/// [10] UpdateUnit -> Update
 pub(super) fn parse_UpdateUnit(p: &mut Parser) {
     let marker = p.open();
     parse_Update(p);
@@ -340,9 +416,10 @@ pub(super) fn parse_UpdateUnit(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::UpdateUnit);
 }
-/// [9] Update -> Prologue (UpdateOne (';' Update)?)?
+/// [11] Update -> Prologue (UpdateOne (';' Update)?)?
 pub(super) fn parse_Update(p: &mut Parser) {
     if !p.at_any(&[
+        SyntaxKind::WITH,
         SyntaxKind::BASE,
         SyntaxKind::PREFIX,
         SyntaxKind::VERSION,
@@ -356,7 +433,6 @@ pub(super) fn parse_Update(p: &mut Parser) {
         SyntaxKind::INSERT_DATA,
         SyntaxKind::DELETE_DATA,
         SyntaxKind::DELETE_WHERE,
-        SyntaxKind::WITH,
         SyntaxKind::DELETE,
         SyntaxKind::INSERT,
     ]) {
@@ -365,6 +441,7 @@ pub(super) fn parse_Update(p: &mut Parser) {
     let marker = p.open();
     parse_Prologue(p);
     if p.at_any(&[
+        SyntaxKind::WITH,
         SyntaxKind::LOAD,
         SyntaxKind::CLEAR,
         SyntaxKind::DROP,
@@ -375,7 +452,6 @@ pub(super) fn parse_Update(p: &mut Parser) {
         SyntaxKind::INSERT_DATA,
         SyntaxKind::DELETE_DATA,
         SyntaxKind::DELETE_WHERE,
-        SyntaxKind::WITH,
         SyntaxKind::DELETE,
         SyntaxKind::INSERT,
     ]) {
@@ -387,14 +463,14 @@ pub(super) fn parse_Update(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::Update);
 }
-/// [10] BaseDecl -> 'BASE' 'IRIREF'
+/// [12] BaseDecl -> 'BASE' 'IRIREF'
 pub(super) fn parse_BaseDecl(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::BASE);
     p.expect(SyntaxKind::IRIREF);
     p.close(marker, SyntaxKind::BaseDecl);
 }
-/// [11] PrefixDecl -> 'PREFIX' 'PNAME_NS' 'IRIREF'
+/// [13] PrefixDecl -> 'PREFIX' 'PNAME_NS' 'IRIREF'
 pub(super) fn parse_PrefixDecl(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::PREFIX);
@@ -402,14 +478,14 @@ pub(super) fn parse_PrefixDecl(p: &mut Parser) {
     p.expect(SyntaxKind::IRIREF);
     p.close(marker, SyntaxKind::PrefixDecl);
 }
-/// [12] VersionDecl -> 'VERSION' VersionSpecifier
+/// [14] VersionDecl -> 'VERSION' VersionSpecifier
 pub(super) fn parse_VersionDecl(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::VERSION);
     parse_VersionSpecifier(p);
     p.close(marker, SyntaxKind::VersionDecl);
 }
-/// [13] VersionSpecifier -> 'STRING_LITERAL1' | 'STRING_LITERAL2'
+/// [15] VersionSpecifier -> 'STRING_LITERAL1' | 'STRING_LITERAL2'
 pub(super) fn parse_VersionSpecifier(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -434,7 +510,7 @@ pub(super) fn parse_VersionSpecifier(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::VersionSpecifier);
 }
-/// [14] SelectClause -> 'SELECT' ('DISTINCT' | 'REDUCED')? ((Var | '(' Expression 'AS' Var ')') (Var | '(' Expression 'AS' Var ')')* | '*')
+/// [16] SelectClause -> 'SELECT' ('DISTINCT' | 'REDUCED')? ((Var | '(' Expression 'AS' Var ')') (Var | '(' Expression 'AS' Var ')')* | '*')
 pub(super) fn parse_SelectClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::SELECT);
@@ -536,7 +612,7 @@ pub(super) fn parse_SelectClause(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::SelectClause);
 }
-/// [15] DatasetClause -> 'FROM' (DefaultGraphClause | NamedGraphClause)
+/// [17] DatasetClause -> 'FROM' (DefaultGraphClause | NamedGraphClause)
 pub(super) fn parse_DatasetClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::FROM);
@@ -564,7 +640,7 @@ pub(super) fn parse_DatasetClause(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::DatasetClause);
 }
-/// [16] WhereClause -> 'WHERE'? GroupGraphPattern
+/// [18] WhereClause -> 'WHERE'? GroupGraphPattern
 pub(super) fn parse_WhereClause(p: &mut Parser) {
     let marker = p.open();
     if p.at_any(&[SyntaxKind::WHERE]) {
@@ -573,7 +649,7 @@ pub(super) fn parse_WhereClause(p: &mut Parser) {
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::WhereClause);
 }
-/// [17] SolutionModifier -> GroupClause? HavingClause? OrderClause? LimitOffsetClauses?
+/// [19] SolutionModifier -> GroupClause? HavingClause? OrderClause? LimitOffsetClauses?
 pub(super) fn parse_SolutionModifier(p: &mut Parser) {
     if !p.at_any(&[
         SyntaxKind::GROUP,
@@ -599,7 +675,7 @@ pub(super) fn parse_SolutionModifier(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::SolutionModifier);
 }
-/// [18] SubSelect -> SelectClause WhereClause SolutionModifier ValuesClause
+/// [20] SubSelect -> SelectClause WhereClause SolutionModifier ValuesClause
 pub(super) fn parse_SubSelect(p: &mut Parser) {
     let marker = p.open();
     parse_SelectClause(p);
@@ -608,7 +684,7 @@ pub(super) fn parse_SubSelect(p: &mut Parser) {
     parse_ValuesClause(p);
     p.close(marker, SyntaxKind::SubSelect);
 }
-/// [19] Var -> 'VAR1' | 'VAR2'
+/// [21] Var -> 'VAR1' | 'VAR2'
 pub(super) fn parse_Var(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -630,13 +706,13 @@ pub(super) fn parse_Var(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::Var);
 }
-/// [20] Expression -> ConditionalOrExpression
+/// [22] Expression -> ConditionalOrExpression
 pub(super) fn parse_Expression(p: &mut Parser) {
     let marker = p.open();
     parse_ConditionalOrExpression(p);
     p.close(marker, SyntaxKind::Expression);
 }
-/// [21] ConstructTemplate -> '{' ConstructTriples? '}'
+/// [23] ConstructTemplate -> '{' ConstructTriples? '}'
 pub(super) fn parse_ConstructTemplate(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LCurly);
@@ -674,7 +750,7 @@ pub(super) fn parse_ConstructTemplate(p: &mut Parser) {
     p.expect(SyntaxKind::RCurly);
     p.close(marker, SyntaxKind::ConstructTemplate);
 }
-/// [22] TriplesTemplate -> TriplesSameSubject ('.' TriplesTemplate?)?
+/// [24] TriplesTemplate -> TriplesSameSubject ('.' TriplesTemplate?)?
 pub(super) fn parse_TriplesTemplate(p: &mut Parser) {
     let marker = p.open();
     parse_TriplesSameSubject(p);
@@ -714,7 +790,7 @@ pub(super) fn parse_TriplesTemplate(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::TriplesTemplate);
 }
-/// [23] VarOrIri -> Var | iri
+/// [25] VarOrIri -> Var | iri
 pub(super) fn parse_VarOrIri(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -742,26 +818,26 @@ pub(super) fn parse_VarOrIri(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::VarOrIri);
 }
-/// [24] DefaultGraphClause -> SourceSelector
+/// [26] DefaultGraphClause -> SourceSelector
 pub(super) fn parse_DefaultGraphClause(p: &mut Parser) {
     let marker = p.open();
     parse_SourceSelector(p);
     p.close(marker, SyntaxKind::DefaultGraphClause);
 }
-/// [25] NamedGraphClause -> 'NAMED' SourceSelector
+/// [27] NamedGraphClause -> 'NAMED' SourceSelector
 pub(super) fn parse_NamedGraphClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::NAMED);
     parse_SourceSelector(p);
     p.close(marker, SyntaxKind::NamedGraphClause);
 }
-/// [26] SourceSelector -> iri
+/// [28] SourceSelector -> iri
 pub(super) fn parse_SourceSelector(p: &mut Parser) {
     let marker = p.open();
     parse_iri(p);
     p.close(marker, SyntaxKind::SourceSelector);
 }
-/// [27] iri -> 'IRIREF' | PrefixedName
+/// [29] iri -> 'IRIREF' | PrefixedName
 pub(super) fn parse_iri(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -787,66 +863,7 @@ pub(super) fn parse_iri(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::iri);
 }
-/// [28] GroupGraphPattern -> '{' (SubSelect | GroupGraphPatternSub) '}'
-pub(super) fn parse_GroupGraphPattern(p: &mut Parser) {
-    let marker = p.open();
-    p.expect(SyntaxKind::LCurly);
-    match p.nth(0) {
-        SyntaxKind::SELECT => {
-            parse_SubSelect(p);
-        }
-        SyntaxKind::IRIREF
-        | SyntaxKind::PNAME_NS
-        | SyntaxKind::STRING_LITERAL1
-        | SyntaxKind::STRING_LITERAL2
-        | SyntaxKind::LParen
-        | SyntaxKind::LCurly
-        | SyntaxKind::INTEGER
-        | SyntaxKind::VALUES
-        | SyntaxKind::GRAPH
-        | SyntaxKind::OPTIONAL
-        | SyntaxKind::SERVICE
-        | SyntaxKind::BIND
-        | SyntaxKind::NIL
-        | SyntaxKind::MINUS
-        | SyntaxKind::FILTER
-        | SyntaxKind::LBrack
-        | SyntaxKind::DoubleLess
-        | SyntaxKind::DoubleLessLParen
-        | SyntaxKind::VAR1
-        | SyntaxKind::VAR2
-        | SyntaxKind::DECIMAL
-        | SyntaxKind::DOUBLE
-        | SyntaxKind::INTEGER_POSITIVE
-        | SyntaxKind::DECIMAL_POSITIVE
-        | SyntaxKind::DOUBLE_POSITIVE
-        | SyntaxKind::INTEGER_NEGATIVE
-        | SyntaxKind::DECIMAL_NEGATIVE
-        | SyntaxKind::DOUBLE_NEGATIVE
-        | SyntaxKind::True
-        | SyntaxKind::False
-        | SyntaxKind::STRING_LITERAL_LONG1
-        | SyntaxKind::STRING_LITERAL_LONG2
-        | SyntaxKind::PNAME_LN
-        | SyntaxKind::BLANK_NODE_LABEL
-        | SyntaxKind::ANON => {
-            parse_GroupGraphPatternSub(p);
-        }
-        SyntaxKind::Eof => {
-            p.close(marker, SyntaxKind::GroupGraphPattern);
-            let marker = p.open();
-            p.close(marker, SyntaxKind::Error);
-            return;
-        }
-        _ => {}
-    };
-    if !p.at_any(&[SyntaxKind::RCurly]) && !p.eof() {
-        p.error_until(vec![SyntaxKind::RCurly], &[SyntaxKind::RCurly]);
-    }
-    p.expect(SyntaxKind::RCurly);
-    p.close(marker, SyntaxKind::GroupGraphPattern);
-}
-/// [29] GroupClause -> 'GROUP' 'BY' GroupCondition GroupCondition*
+/// [30] GroupClause -> 'GROUP' 'BY' GroupCondition GroupCondition*
 pub(super) fn parse_GroupClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::GROUP);
@@ -940,7 +957,7 @@ pub(super) fn parse_GroupClause(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::GroupClause);
 }
-/// [30] HavingClause -> 'HAVING' HavingCondition HavingCondition*
+/// [31] HavingClause -> 'HAVING' HavingCondition HavingCondition*
 pub(super) fn parse_HavingClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::HAVING);
@@ -1031,7 +1048,7 @@ pub(super) fn parse_HavingClause(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::HavingClause);
 }
-/// [31] OrderClause -> 'ORDER' 'BY' OrderCondition OrderCondition*
+/// [32] OrderClause -> 'ORDER' 'BY' OrderCondition OrderCondition*
 pub(super) fn parse_OrderClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::ORDER);
@@ -1127,7 +1144,7 @@ pub(super) fn parse_OrderClause(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::OrderClause);
 }
-/// [32] LimitOffsetClauses -> LimitClause OffsetClause? | OffsetClause LimitClause?
+/// [33] LimitOffsetClauses -> LimitClause OffsetClause? | OffsetClause LimitClause?
 pub(super) fn parse_LimitOffsetClauses(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -1155,7 +1172,7 @@ pub(super) fn parse_LimitOffsetClauses(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::LimitOffsetClauses);
 }
-/// [33] GroupCondition -> BuiltInCall | FunctionCall | '(' Expression ('AS' Var)? ')' | Var
+/// [34] GroupCondition -> BuiltInCall | FunctionCall | '(' Expression ('AS' Var)? ')' | Var
 pub(super) fn parse_GroupCondition(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -1335,7 +1352,7 @@ pub(super) fn parse_GroupCondition(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::GroupCondition);
 }
-/// [34] BuiltInCall -> Aggregate | 'STR' '(' Expression ')' | 'LANG' '(' Expression ')' | 'LANGMATCHES' '(' Expression ',' Expression ')' | 'LANGDIR' '(' Expression ')' | 'DATATYPE' '(' Expression ')' | 'BOUND' '(' Var ')' | 'IRI' '(' Expression ')' | 'URI' '(' Expression ')' | 'BNODE' ('(' Expression ')' | 'NIL') | 'RAND' 'NIL' | 'ABS' '(' Expression ')' | 'CEIL' '(' Expression ')' | 'FLOOR' '(' Expression ')' | 'ROUND' '(' Expression ')' | 'CONCAT' ExpressionList | SubstringExpression | 'STRLEN' '(' Expression ')' | StrReplaceExpression | 'UCASE' '(' Expression ')' | 'LCASE' '(' Expression ')' | 'ENCODE_FOR_URI' '(' Expression ')' | 'CONTAINS' '(' Expression ',' Expression ')' | 'STRSTARTS' '(' Expression ',' Expression ')' | 'STRENDS' '(' Expression ',' Expression ')' | 'STRBEFORE' '(' Expression ',' Expression ')' | 'STRAFTER' '(' Expression ',' Expression ')' | 'YEAR' '(' Expression ')' | 'MONTH' '(' Expression ')' | 'DAY' '(' Expression ')' | 'HOURS' '(' Expression ')' | 'MINUTES' '(' Expression ')' | 'SECONDS' '(' Expression ')' | 'TIMEZONE' '(' Expression ')' | 'TZ' '(' Expression ')' | 'NOW' 'NIL' | 'UUID' 'NIL' | 'STRUUID' 'NIL' | 'MD5' '(' Expression ')' | 'SHA1' '(' Expression ')' | 'SHA256' '(' Expression ')' | 'SHA384' '(' Expression ')' | 'SHA512' '(' Expression ')' | 'COALESCE' ExpressionList | 'IF' '(' Expression ',' Expression ',' Expression ')' | 'STRLANG' '(' Expression ',' Expression ')' | 'STRLANGDIR' '(' Expression ',' Expression ',' Expression ')' | 'STRDT' '(' Expression ',' Expression ')' | 'sameTerm' '(' Expression ',' Expression ')' | 'isIRI' '(' Expression ')' | 'isURI' '(' Expression ')' | 'isBLANK' '(' Expression ')' | 'isLITERAL' '(' Expression ')' | 'isNUMERIC' '(' Expression ')' | 'hasLANG' '(' Expression ')' | 'hasLANGDIR' '(' Expression ')' | RegexExpression | ExistsFunc | NotExistsFunc | 'isTRIPLE' '(' Expression ')' | 'TRIPLE' '(' Expression ',' Expression ',' Expression ')' | 'SUBJECT' '(' Expression ')' | 'PREDICATE' '(' Expression ')' | 'OBJECT' '(' Expression ')'
+/// [35] BuiltInCall -> Aggregate | 'STR' '(' Expression ')' | 'LANG' '(' Expression ')' | 'LANGMATCHES' '(' Expression ',' Expression ')' | 'LANGDIR' '(' Expression ')' | 'DATATYPE' '(' Expression ')' | 'BOUND' '(' Var ')' | 'IRI' '(' Expression ')' | 'URI' '(' Expression ')' | 'BNODE' ('(' Expression ')' | 'NIL') | 'RAND' 'NIL' | 'ABS' '(' Expression ')' | 'CEIL' '(' Expression ')' | 'FLOOR' '(' Expression ')' | 'ROUND' '(' Expression ')' | 'CONCAT' ExpressionList | SubstringExpression | 'STRLEN' '(' Expression ')' | StrReplaceExpression | 'UCASE' '(' Expression ')' | 'LCASE' '(' Expression ')' | 'ENCODE_FOR_URI' '(' Expression ')' | 'CONTAINS' '(' Expression ',' Expression ')' | 'STRSTARTS' '(' Expression ',' Expression ')' | 'STRENDS' '(' Expression ',' Expression ')' | 'STRBEFORE' '(' Expression ',' Expression ')' | 'STRAFTER' '(' Expression ',' Expression ')' | 'YEAR' '(' Expression ')' | 'MONTH' '(' Expression ')' | 'DAY' '(' Expression ')' | 'HOURS' '(' Expression ')' | 'MINUTES' '(' Expression ')' | 'SECONDS' '(' Expression ')' | 'TIMEZONE' '(' Expression ')' | 'TZ' '(' Expression ')' | 'NOW' 'NIL' | 'UUID' 'NIL' | 'STRUUID' 'NIL' | 'MD5' '(' Expression ')' | 'SHA1' '(' Expression ')' | 'SHA256' '(' Expression ')' | 'SHA384' '(' Expression ')' | 'SHA512' '(' Expression ')' | 'COALESCE' ExpressionList | 'IF' '(' Expression ',' Expression ',' Expression ')' | 'STRLANG' '(' Expression ',' Expression ')' | 'STRLANGDIR' '(' Expression ',' Expression ',' Expression ')' | 'STRDT' '(' Expression ',' Expression ')' | 'sameTerm' '(' Expression ',' Expression ')' | 'isIRI' '(' Expression ')' | 'isURI' '(' Expression ')' | 'isBLANK' '(' Expression ')' | 'isLITERAL' '(' Expression ')' | 'isNUMERIC' '(' Expression ')' | 'hasLANG' '(' Expression ')' | 'hasLANGDIR' '(' Expression ')' | RegexExpression | ExistsFunc | NotExistsFunc | 'isTRIPLE' '(' Expression ')' | 'TRIPLE' '(' Expression ',' Expression ',' Expression ')' | 'SUBJECT' '(' Expression ')' | 'PREDICATE' '(' Expression ')' | 'OBJECT' '(' Expression ')'
 pub(super) fn parse_BuiltInCall(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -1828,20 +1845,20 @@ pub(super) fn parse_BuiltInCall(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::BuiltInCall);
 }
-/// [35] FunctionCall -> iri ArgList
+/// [36] FunctionCall -> iri ArgList
 pub(super) fn parse_FunctionCall(p: &mut Parser) {
     let marker = p.open();
     parse_iri(p);
     parse_ArgList(p);
     p.close(marker, SyntaxKind::FunctionCall);
 }
-/// [36] HavingCondition -> Constraint
+/// [37] HavingCondition -> Constraint
 pub(super) fn parse_HavingCondition(p: &mut Parser) {
     let marker = p.open();
     parse_Constraint(p);
     p.close(marker, SyntaxKind::HavingCondition);
 }
-/// [37] Constraint -> BrackettedExpression | BuiltInCall | FunctionCall
+/// [38] Constraint -> BrackettedExpression | BuiltInCall | FunctionCall
 pub(super) fn parse_Constraint(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2010,7 +2027,7 @@ pub(super) fn parse_Constraint(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::Constraint);
 }
-/// [38] OrderCondition -> ('ASC' | 'DESC') BrackettedExpression | Constraint | Var
+/// [39] OrderCondition -> ('ASC' | 'DESC') BrackettedExpression | Constraint | Var
 pub(super) fn parse_OrderCondition(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2369,7 +2386,7 @@ pub(super) fn parse_OrderCondition(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::OrderCondition);
 }
-/// [39] BrackettedExpression -> '(' Expression ')'
+/// [40] BrackettedExpression -> '(' Expression ')'
 pub(super) fn parse_BrackettedExpression(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LParen);
@@ -2377,21 +2394,21 @@ pub(super) fn parse_BrackettedExpression(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::BrackettedExpression);
 }
-/// [40] LimitClause -> 'LIMIT' 'INTEGER'
+/// [41] LimitClause -> 'LIMIT' 'INTEGER'
 pub(super) fn parse_LimitClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LIMIT);
     p.expect(SyntaxKind::INTEGER);
     p.close(marker, SyntaxKind::LimitClause);
 }
-/// [41] OffsetClause -> 'OFFSET' 'INTEGER'
+/// [42] OffsetClause -> 'OFFSET' 'INTEGER'
 pub(super) fn parse_OffsetClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::OFFSET);
     p.expect(SyntaxKind::INTEGER);
     p.close(marker, SyntaxKind::OffsetClause);
 }
-/// [42] DataBlock -> InlineDataOneVar | InlineDataFull
+/// [43] DataBlock -> InlineDataOneVar | InlineDataFull
 pub(super) fn parse_DataBlock(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2418,7 +2435,7 @@ pub(super) fn parse_DataBlock(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::DataBlock);
 }
-/// [43] UpdateOne -> Load | Clear | Drop | Add | Move | Copy | Create | DeleteWhere | Modify | InsertData | DeleteData
+/// [44] UpdateOne -> Load | Clear | Drop | Add | Move | Copy | Create | DeleteWhere | Modify | InsertData | DeleteData
 pub(super) fn parse_UpdateOne(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2481,7 +2498,7 @@ pub(super) fn parse_UpdateOne(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::UpdateOne);
 }
-/// [44] Load -> 'LOAD' 'SILENT'? iri ('INTO' GraphRef)?
+/// [45] Load -> 'LOAD' 'SILENT'? iri ('INTO' GraphRef)?
 pub(super) fn parse_Load(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LOAD);
@@ -2495,7 +2512,7 @@ pub(super) fn parse_Load(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::Load);
 }
-/// [45] Clear -> 'CLEAR' 'SILENT'? GraphRefAll
+/// [46] Clear -> 'CLEAR' 'SILENT'? GraphRefAll
 pub(super) fn parse_Clear(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::CLEAR);
@@ -2505,7 +2522,7 @@ pub(super) fn parse_Clear(p: &mut Parser) {
     parse_GraphRefAll(p);
     p.close(marker, SyntaxKind::Clear);
 }
-/// [46] Drop -> 'DROP' 'SILENT'? GraphRefAll
+/// [47] Drop -> 'DROP' 'SILENT'? GraphRefAll
 pub(super) fn parse_Drop(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DROP);
@@ -2515,7 +2532,7 @@ pub(super) fn parse_Drop(p: &mut Parser) {
     parse_GraphRefAll(p);
     p.close(marker, SyntaxKind::Drop);
 }
-/// [47] Add -> 'ADD' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
+/// [48] Add -> 'ADD' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
 pub(super) fn parse_Add(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::ADD);
@@ -2527,7 +2544,7 @@ pub(super) fn parse_Add(p: &mut Parser) {
     parse_GraphOrDefault(p);
     p.close(marker, SyntaxKind::Add);
 }
-/// [48] Move -> 'MOVE' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
+/// [49] Move -> 'MOVE' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
 pub(super) fn parse_Move(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::MOVE);
@@ -2539,7 +2556,7 @@ pub(super) fn parse_Move(p: &mut Parser) {
     parse_GraphOrDefault(p);
     p.close(marker, SyntaxKind::Move);
 }
-/// [49] Copy -> 'COPY' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
+/// [50] Copy -> 'COPY' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
 pub(super) fn parse_Copy(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::COPY);
@@ -2551,7 +2568,7 @@ pub(super) fn parse_Copy(p: &mut Parser) {
     parse_GraphOrDefault(p);
     p.close(marker, SyntaxKind::Copy);
 }
-/// [50] Create -> 'CREATE' 'SILENT'? GraphRef
+/// [51] Create -> 'CREATE' 'SILENT'? GraphRef
 pub(super) fn parse_Create(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::CREATE);
@@ -2561,14 +2578,14 @@ pub(super) fn parse_Create(p: &mut Parser) {
     parse_GraphRef(p);
     p.close(marker, SyntaxKind::Create);
 }
-/// [51] DeleteWhere -> 'DELETE_WHERE' QuadPattern
+/// [52] DeleteWhere -> 'DELETE_WHERE' QuadPattern
 pub(super) fn parse_DeleteWhere(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DELETE_WHERE);
     parse_QuadPattern(p);
     p.close(marker, SyntaxKind::DeleteWhere);
 }
-/// [52] Modify -> ('WITH' iri)? (DeleteClause InsertClause? | InsertClause) UsingClause* 'WHERE' GroupGraphPattern
+/// [53] Modify -> ('WITH' iri)? (DeleteClause InsertClause? | InsertClause) UsingClause* 'WHERE' GroupGraphPattern
 pub(super) fn parse_Modify(p: &mut Parser) {
     let marker = p.open();
     if p.at_any(&[SyntaxKind::WITH]) {
@@ -2606,28 +2623,28 @@ pub(super) fn parse_Modify(p: &mut Parser) {
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::Modify);
 }
-/// [53] InsertData -> 'INSERT_DATA' QuadData
+/// [54] InsertData -> 'INSERT_DATA' QuadData
 pub(super) fn parse_InsertData(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::INSERT_DATA);
     parse_QuadData(p);
     p.close(marker, SyntaxKind::InsertData);
 }
-/// [54] DeleteData -> 'DELETE_DATA' QuadData
+/// [55] DeleteData -> 'DELETE_DATA' QuadData
 pub(super) fn parse_DeleteData(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DELETE_DATA);
     parse_QuadData(p);
     p.close(marker, SyntaxKind::DeleteData);
 }
-/// [55] GraphRef -> 'GRAPH' iri
+/// [56] GraphRef -> 'GRAPH' iri
 pub(super) fn parse_GraphRef(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::GRAPH);
     parse_iri(p);
     p.close(marker, SyntaxKind::GraphRef);
 }
-/// [56] GraphRefAll -> GraphRef | 'DEFAULT' | 'NAMED' | 'ALL'
+/// [57] GraphRefAll -> GraphRef | 'DEFAULT' | 'NAMED' | 'ALL'
 pub(super) fn parse_GraphRefAll(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2660,7 +2677,7 @@ pub(super) fn parse_GraphRefAll(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::GraphRefAll);
 }
-/// [57] GraphOrDefault -> 'DEFAULT' | 'GRAPH'? iri
+/// [58] GraphOrDefault -> 'DEFAULT' | 'GRAPH'? iri
 pub(super) fn parse_GraphOrDefault(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2691,7 +2708,7 @@ pub(super) fn parse_GraphOrDefault(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::GraphOrDefault);
 }
-/// [58] QuadData -> '{' Quads '}'
+/// [59] QuadData -> '{' Quads '}'
 pub(super) fn parse_QuadData(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LCurly);
@@ -2699,7 +2716,7 @@ pub(super) fn parse_QuadData(p: &mut Parser) {
     p.expect(SyntaxKind::RCurly);
     p.close(marker, SyntaxKind::QuadData);
 }
-/// [59] QuadPattern -> '{' Quads '}'
+/// [60] QuadPattern -> '{' Quads '}'
 pub(super) fn parse_QuadPattern(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LCurly);
@@ -2707,21 +2724,21 @@ pub(super) fn parse_QuadPattern(p: &mut Parser) {
     p.expect(SyntaxKind::RCurly);
     p.close(marker, SyntaxKind::QuadPattern);
 }
-/// [60] DeleteClause -> 'DELETE' QuadPattern
+/// [61] DeleteClause -> 'DELETE' QuadPattern
 pub(super) fn parse_DeleteClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DELETE);
     parse_QuadPattern(p);
     p.close(marker, SyntaxKind::DeleteClause);
 }
-/// [61] InsertClause -> 'INSERT' QuadPattern
+/// [62] InsertClause -> 'INSERT' QuadPattern
 pub(super) fn parse_InsertClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::INSERT);
     parse_QuadPattern(p);
     p.close(marker, SyntaxKind::InsertClause);
 }
-/// [62] UsingClause -> 'USING' (iri | 'NAMED' iri)
+/// [63] UsingClause -> 'USING' (iri | 'NAMED' iri)
 pub(super) fn parse_UsingClause(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::USING);
@@ -2750,7 +2767,7 @@ pub(super) fn parse_UsingClause(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::UsingClause);
 }
-/// [63] Quads -> TriplesTemplate? (QuadsNotTriples '.'? TriplesTemplate?)*
+/// [64] Quads -> TriplesTemplate? (QuadsNotTriples '.'? TriplesTemplate?)*
 pub(super) fn parse_Quads(p: &mut Parser) {
     if !p.at_any(&[
         SyntaxKind::IRIREF,
@@ -2859,7 +2876,7 @@ pub(super) fn parse_Quads(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::Quads);
 }
-/// [64] QuadsNotTriples -> 'GRAPH' VarOrIri '{' TriplesTemplate? '}'
+/// [65] QuadsNotTriples -> 'GRAPH' VarOrIri '{' TriplesTemplate? '}'
 pub(super) fn parse_QuadsNotTriples(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::GRAPH);
@@ -2899,7 +2916,7 @@ pub(super) fn parse_QuadsNotTriples(p: &mut Parser) {
     p.expect(SyntaxKind::RCurly);
     p.close(marker, SyntaxKind::QuadsNotTriples);
 }
-/// [65] TriplesSameSubject -> VarOrTerm PropertyListNotEmpty | TriplesNode PropertyList | ReifiedTripleBlock
+/// [66] TriplesSameSubject -> VarOrTerm PropertyListNotEmpty | TriplesNode PropertyList | ReifiedTripleBlock
 pub(super) fn parse_TriplesSameSubject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -2977,7 +2994,7 @@ pub(super) fn parse_TriplesSameSubject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TriplesSameSubject);
 }
-/// [66] GroupGraphPatternSub -> TriplesBlock? (GraphPatternNotTriples '.'? TriplesBlock?)*
+/// [67] GroupGraphPatternSub -> TriplesBlock? (GraphPatternNotTriples '.'? TriplesBlock?)*
 pub(super) fn parse_GroupGraphPatternSub(p: &mut Parser) {
     if !p.at_any(&[
         SyntaxKind::IRIREF,
@@ -2989,6 +3006,7 @@ pub(super) fn parse_GroupGraphPatternSub(p: &mut Parser) {
         SyntaxKind::INTEGER,
         SyntaxKind::VALUES,
         SyntaxKind::GRAPH,
+        SyntaxKind::INCLUDE,
         SyntaxKind::OPTIONAL,
         SyntaxKind::SERVICE,
         SyntaxKind::BIND,
@@ -3054,6 +3072,7 @@ pub(super) fn parse_GroupGraphPatternSub(p: &mut Parser) {
         SyntaxKind::LCurly,
         SyntaxKind::VALUES,
         SyntaxKind::GRAPH,
+        SyntaxKind::INCLUDE,
         SyntaxKind::OPTIONAL,
         SyntaxKind::SERVICE,
         SyntaxKind::BIND,
@@ -3104,7 +3123,7 @@ pub(super) fn parse_GroupGraphPatternSub(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::GroupGraphPatternSub);
 }
-/// [67] TriplesBlock -> TriplesSameSubjectPath ('.' TriplesBlock?)?
+/// [68] TriplesBlock -> TriplesSameSubjectPath ('.' TriplesBlock?)?
 pub(super) fn parse_TriplesBlock(p: &mut Parser) {
     let marker = p.open();
     parse_TriplesSameSubjectPath(p);
@@ -3144,7 +3163,7 @@ pub(super) fn parse_TriplesBlock(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::TriplesBlock);
 }
-/// [68] GraphPatternNotTriples -> GroupOrUnionGraphPattern | OptionalGraphPattern | MinusGraphPattern | GraphGraphPattern | ServiceGraphPattern | Filter | Bind | InlineData
+/// [69] GraphPatternNotTriples -> GroupOrUnionGraphPattern | OptionalGraphPattern | MinusGraphPattern | GraphGraphPattern | ServiceGraphPattern | Filter | Bind | InlineData | IncludeClause
 pub(super) fn parse_GraphPatternNotTriples(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3172,6 +3191,9 @@ pub(super) fn parse_GraphPatternNotTriples(p: &mut Parser) {
         SyntaxKind::VALUES => {
             parse_InlineData(p);
         }
+        SyntaxKind::INCLUDE => {
+            parse_IncludeClause(p);
+        }
         SyntaxKind::Eof => {
             p.close(marker, SyntaxKind::GraphPatternNotTriples);
             let marker = p.open();
@@ -3188,12 +3210,13 @@ pub(super) fn parse_GraphPatternNotTriples(p: &mut Parser) {
                 SyntaxKind::FILTER,
                 SyntaxKind::BIND,
                 SyntaxKind::VALUES,
+                SyntaxKind::INCLUDE,
             ]);
         }
     };
     p.close(marker, SyntaxKind::GraphPatternNotTriples);
 }
-/// [69] TriplesSameSubjectPath -> VarOrTerm PropertyListPathNotEmpty | TriplesNodePath PropertyListPath | ReifiedTripleBlockPath
+/// [70] TriplesSameSubjectPath -> VarOrTerm PropertyListPathNotEmpty | TriplesNodePath PropertyListPath | ReifiedTripleBlockPath
 pub(super) fn parse_TriplesSameSubjectPath(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3271,14 +3294,14 @@ pub(super) fn parse_TriplesSameSubjectPath(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TriplesSameSubjectPath);
 }
-/// [70] ReifiedTripleBlock -> ReifiedTriple PropertyList
+/// [71] ReifiedTripleBlock -> ReifiedTriple PropertyList
 pub(super) fn parse_ReifiedTripleBlock(p: &mut Parser) {
     let marker = p.open();
     parse_ReifiedTriple(p);
     parse_PropertyList(p);
     p.close(marker, SyntaxKind::ReifiedTripleBlock);
 }
-/// [71] ReifiedTriple -> '<<' ReifiedTripleSubject Verb ReifiedTripleObject Reifier? '>>'
+/// [72] ReifiedTriple -> '<<' ReifiedTripleSubject Verb ReifiedTripleObject Reifier? '>>'
 pub(super) fn parse_ReifiedTriple(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DoubleLess);
@@ -3291,7 +3314,7 @@ pub(super) fn parse_ReifiedTriple(p: &mut Parser) {
     p.expect(SyntaxKind::DoubleMore);
     p.close(marker, SyntaxKind::ReifiedTriple);
 }
-/// [72] PropertyList -> PropertyListNotEmpty?
+/// [73] PropertyList -> PropertyListNotEmpty?
 pub(super) fn parse_PropertyList(p: &mut Parser) {
     if !p.at_any(&[
         SyntaxKind::IRIREF,
@@ -3316,14 +3339,14 @@ pub(super) fn parse_PropertyList(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PropertyList);
 }
-/// [73] ReifiedTripleBlockPath -> ReifiedTriple PropertyListPath
+/// [74] ReifiedTripleBlockPath -> ReifiedTriple PropertyListPath
 pub(super) fn parse_ReifiedTripleBlockPath(p: &mut Parser) {
     let marker = p.open();
     parse_ReifiedTriple(p);
     parse_PropertyListPath(p);
     p.close(marker, SyntaxKind::ReifiedTripleBlockPath);
 }
-/// [74] PropertyListPath -> PropertyListPathNotEmpty?
+/// [75] PropertyListPath -> PropertyListPathNotEmpty?
 pub(super) fn parse_PropertyListPath(p: &mut Parser) {
     if !p.at_any(&[
         SyntaxKind::IRIREF,
@@ -3354,7 +3377,7 @@ pub(super) fn parse_PropertyListPath(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PropertyListPath);
 }
-/// [75] GroupOrUnionGraphPattern -> GroupGraphPattern ('UNION' GroupGraphPattern)*
+/// [76] GroupOrUnionGraphPattern -> GroupGraphPattern ('UNION' GroupGraphPattern)*
 pub(super) fn parse_GroupOrUnionGraphPattern(p: &mut Parser) {
     let marker = p.open();
     parse_GroupGraphPattern(p);
@@ -3368,21 +3391,21 @@ pub(super) fn parse_GroupOrUnionGraphPattern(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::GroupOrUnionGraphPattern);
 }
-/// [76] OptionalGraphPattern -> 'OPTIONAL' GroupGraphPattern
+/// [77] OptionalGraphPattern -> 'OPTIONAL' GroupGraphPattern
 pub(super) fn parse_OptionalGraphPattern(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::OPTIONAL);
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::OptionalGraphPattern);
 }
-/// [77] MinusGraphPattern -> 'MINUS' GroupGraphPattern
+/// [78] MinusGraphPattern -> 'MINUS' GroupGraphPattern
 pub(super) fn parse_MinusGraphPattern(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::MINUS);
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::MinusGraphPattern);
 }
-/// [78] GraphGraphPattern -> 'GRAPH' VarOrIri GroupGraphPattern
+/// [79] GraphGraphPattern -> 'GRAPH' VarOrIri GroupGraphPattern
 pub(super) fn parse_GraphGraphPattern(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::GRAPH);
@@ -3390,7 +3413,7 @@ pub(super) fn parse_GraphGraphPattern(p: &mut Parser) {
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::GraphGraphPattern);
 }
-/// [79] ServiceGraphPattern -> 'SERVICE' 'SILENT'? VarOrIri GroupGraphPattern
+/// [80] ServiceGraphPattern -> 'SERVICE' 'SILENT'? VarOrIri GroupGraphPattern
 pub(super) fn parse_ServiceGraphPattern(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::SERVICE);
@@ -3401,14 +3424,14 @@ pub(super) fn parse_ServiceGraphPattern(p: &mut Parser) {
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::ServiceGraphPattern);
 }
-/// [80] Filter -> 'FILTER' Constraint
+/// [81] Filter -> 'FILTER' Constraint
 pub(super) fn parse_Filter(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::FILTER);
     parse_Constraint(p);
     p.close(marker, SyntaxKind::Filter);
 }
-/// [81] Bind -> 'BIND' '(' Expression 'AS' Var ')'
+/// [82] Bind -> 'BIND' '(' Expression 'AS' Var ')'
 pub(super) fn parse_Bind(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::BIND);
@@ -3419,14 +3442,21 @@ pub(super) fn parse_Bind(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::Bind);
 }
-/// [82] InlineData -> 'VALUES' DataBlock
+/// [83] InlineData -> 'VALUES' DataBlock
 pub(super) fn parse_InlineData(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::VALUES);
     parse_DataBlock(p);
     p.close(marker, SyntaxKind::InlineData);
 }
-/// [83] InlineDataOneVar -> Var '{' DataBlockValue* '}'
+/// [84] IncludeClause -> 'INCLUDE' 'NAMED_SUBQUERY_NAME'
+pub(super) fn parse_IncludeClause(p: &mut Parser) {
+    let marker = p.open();
+    p.expect(SyntaxKind::INCLUDE);
+    p.expect(SyntaxKind::NAMED_SUBQUERY_NAME);
+    p.close(marker, SyntaxKind::IncludeClause);
+}
+/// [85] InlineDataOneVar -> Var '{' DataBlockValue* '}'
 pub(super) fn parse_InlineDataOneVar(p: &mut Parser) {
     let marker = p.open();
     parse_Var(p);
@@ -3464,7 +3494,7 @@ pub(super) fn parse_InlineDataOneVar(p: &mut Parser) {
     p.expect(SyntaxKind::RCurly);
     p.close(marker, SyntaxKind::InlineDataOneVar);
 }
-/// [84] InlineDataFull -> ('NIL' | '(' Var* ')') '{' ('(' DataBlockValue* ')' | 'NIL')* '}'
+/// [86] InlineDataFull -> ('NIL' | '(' Var* ')') '{' ('(' DataBlockValue* ')' | 'NIL')* '}'
 pub(super) fn parse_InlineDataFull(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3550,7 +3580,7 @@ pub(super) fn parse_InlineDataFull(p: &mut Parser) {
     p.expect(SyntaxKind::RCurly);
     p.close(marker, SyntaxKind::InlineDataFull);
 }
-/// [85] DataBlockValue -> iri | RDFLiteral | NumericLiteral | BooleanLiteral | 'UNDEF' | TripleTermData
+/// [87] DataBlockValue -> iri | RDFLiteral | NumericLiteral | BooleanLiteral | 'UNDEF' | TripleTermData
 pub(super) fn parse_DataBlockValue(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3616,7 +3646,7 @@ pub(super) fn parse_DataBlockValue(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::DataBlockValue);
 }
-/// [86] RDFLiteral -> String ('LANG_DIR' | '^^' iri)?
+/// [88] RDFLiteral -> String ('LANG_DIR' | '^^' iri)?
 pub(super) fn parse_RDFLiteral(p: &mut Parser) {
     let marker = p.open();
     parse_String(p);
@@ -3642,7 +3672,7 @@ pub(super) fn parse_RDFLiteral(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::RDFLiteral);
 }
-/// [87] NumericLiteral -> NumericLiteralUnsigned | NumericLiteralPositive | NumericLiteralNegative
+/// [89] NumericLiteral -> NumericLiteralUnsigned | NumericLiteralPositive | NumericLiteralNegative
 pub(super) fn parse_NumericLiteral(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3681,7 +3711,7 @@ pub(super) fn parse_NumericLiteral(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::NumericLiteral);
 }
-/// [88] BooleanLiteral -> 'true' | 'false'
+/// [90] BooleanLiteral -> 'true' | 'false'
 pub(super) fn parse_BooleanLiteral(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3703,7 +3733,7 @@ pub(super) fn parse_BooleanLiteral(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::BooleanLiteral);
 }
-/// [89] TripleTermData -> '<<(' TripleTermDataSubject (iri | 'a') TripleTermDataObject ')>>'
+/// [91] TripleTermData -> '<<(' TripleTermDataSubject (iri | 'a') TripleTermDataObject ')>>'
 pub(super) fn parse_TripleTermData(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DoubleLessLParen);
@@ -3734,7 +3764,7 @@ pub(super) fn parse_TripleTermData(p: &mut Parser) {
     p.expect(SyntaxKind::RParenDoubleMore);
     p.close(marker, SyntaxKind::TripleTermData);
 }
-/// [90] Reifier -> '~' VarOrReifierId?
+/// [92] Reifier -> '~' VarOrReifierId?
 pub(super) fn parse_Reifier(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::Tilde);
@@ -3751,7 +3781,7 @@ pub(super) fn parse_Reifier(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::Reifier);
 }
-/// [91] VarOrReifierId -> Var | iri | BlankNode
+/// [93] VarOrReifierId -> Var | iri | BlankNode
 pub(super) fn parse_VarOrReifierId(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3784,7 +3814,7 @@ pub(super) fn parse_VarOrReifierId(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::VarOrReifierId);
 }
-/// [92] BlankNode -> 'BLANK_NODE_LABEL' | 'ANON'
+/// [94] BlankNode -> 'BLANK_NODE_LABEL' | 'ANON'
 pub(super) fn parse_BlankNode(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3806,7 +3836,7 @@ pub(super) fn parse_BlankNode(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::BlankNode);
 }
-/// [93] ArgList -> 'NIL' | '(' 'DISTINCT'? Expression (',' Expression)* ')'
+/// [95] ArgList -> 'NIL' | '(' 'DISTINCT'? Expression (',' Expression)* ')'
 pub(super) fn parse_ArgList(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3841,7 +3871,7 @@ pub(super) fn parse_ArgList(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ArgList);
 }
-/// [94] ExpressionList -> 'NIL' | '(' Expression (',' Expression)* ')'
+/// [96] ExpressionList -> 'NIL' | '(' Expression (',' Expression)* ')'
 pub(super) fn parse_ExpressionList(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3873,7 +3903,7 @@ pub(super) fn parse_ExpressionList(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ExpressionList);
 }
-/// [95] ConstructTriples -> TriplesSameSubject ('.' ConstructTriples?)?
+/// [97] ConstructTriples -> TriplesSameSubject ('.' ConstructTriples?)?
 pub(super) fn parse_ConstructTriples(p: &mut Parser) {
     let marker = p.open();
     parse_TriplesSameSubject(p);
@@ -3913,7 +3943,7 @@ pub(super) fn parse_ConstructTriples(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::ConstructTriples);
 }
-/// [96] VarOrTerm -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | 'NIL' | TripleTerm
+/// [98] VarOrTerm -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | 'NIL' | TripleTerm
 pub(super) fn parse_VarOrTerm(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -3989,7 +4019,7 @@ pub(super) fn parse_VarOrTerm(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::VarOrTerm);
 }
-/// [97] PropertyListNotEmpty -> Verb ObjectList (';' (Verb ObjectList)?)*
+/// [99] PropertyListNotEmpty -> Verb ObjectList (';' (Verb ObjectList)?)*
 pub(super) fn parse_PropertyListNotEmpty(p: &mut Parser) {
     let marker = p.open();
     parse_Verb(p);
@@ -4014,7 +4044,7 @@ pub(super) fn parse_PropertyListNotEmpty(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PropertyListNotEmpty);
 }
-/// [98] TriplesNode -> Collection | BlankNodePropertyList
+/// [100] TriplesNode -> Collection | BlankNodePropertyList
 pub(super) fn parse_TriplesNode(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4036,7 +4066,7 @@ pub(super) fn parse_TriplesNode(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TriplesNode);
 }
-/// [99] Verb -> VarOrIri | 'a'
+/// [101] Verb -> VarOrIri | 'a'
 pub(super) fn parse_Verb(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4069,7 +4099,7 @@ pub(super) fn parse_Verb(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::Verb);
 }
-/// [100] ObjectList -> Object (',' Object)*
+/// [102] ObjectList -> Object (',' Object)*
 pub(super) fn parse_ObjectList(p: &mut Parser) {
     let marker = p.open();
     parse_Object(p);
@@ -4083,14 +4113,14 @@ pub(super) fn parse_ObjectList(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::ObjectList);
 }
-/// [101] Object -> GraphNode Annotation
+/// [103] Object -> GraphNode Annotation
 pub(super) fn parse_Object(p: &mut Parser) {
     let marker = p.open();
     parse_GraphNode(p);
     parse_Annotation(p);
     p.close(marker, SyntaxKind::Object);
 }
-/// [102] GraphNode -> VarOrTerm | TriplesNode | ReifiedTriple
+/// [104] GraphNode -> VarOrTerm | TriplesNode | ReifiedTriple
 pub(super) fn parse_GraphNode(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4166,7 +4196,7 @@ pub(super) fn parse_GraphNode(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::GraphNode);
 }
-/// [103] Annotation -> (Reifier | AnnotationBlock)*
+/// [105] Annotation -> (Reifier | AnnotationBlock)*
 pub(super) fn parse_Annotation(p: &mut Parser) {
     if !p.at_any(&[SyntaxKind::Tilde, SyntaxKind::LCurlyPipe]) {
         return;
@@ -4197,7 +4227,7 @@ pub(super) fn parse_Annotation(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::Annotation);
 }
-/// [104] PropertyListPathNotEmpty -> (VerbPath | VerbSimple) ObjectListPath (';' ((VerbPath | VerbSimple) ObjectListPath)?)*
+/// [106] PropertyListPathNotEmpty -> (VerbPath | VerbSimple) ObjectListPath (';' ((VerbPath | VerbSimple) ObjectListPath)?)*
 pub(super) fn parse_PropertyListPathNotEmpty(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4289,7 +4319,7 @@ pub(super) fn parse_PropertyListPathNotEmpty(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PropertyListPathNotEmpty);
 }
-/// [105] TriplesNodePath -> CollectionPath | BlankNodePropertyListPath
+/// [107] TriplesNodePath -> CollectionPath | BlankNodePropertyListPath
 pub(super) fn parse_TriplesNodePath(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4311,19 +4341,19 @@ pub(super) fn parse_TriplesNodePath(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TriplesNodePath);
 }
-/// [106] VerbPath -> Path
+/// [108] VerbPath -> Path
 pub(super) fn parse_VerbPath(p: &mut Parser) {
     let marker = p.open();
     parse_Path(p);
     p.close(marker, SyntaxKind::VerbPath);
 }
-/// [107] VerbSimple -> Var
+/// [109] VerbSimple -> Var
 pub(super) fn parse_VerbSimple(p: &mut Parser) {
     let marker = p.open();
     parse_Var(p);
     p.close(marker, SyntaxKind::VerbSimple);
 }
-/// [108] ObjectListPath -> ObjectPath (',' ObjectPath)*
+/// [110] ObjectListPath -> ObjectPath (',' ObjectPath)*
 pub(super) fn parse_ObjectListPath(p: &mut Parser) {
     let marker = p.open();
     parse_ObjectPath(p);
@@ -4337,20 +4367,20 @@ pub(super) fn parse_ObjectListPath(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::ObjectListPath);
 }
-/// [109] Path -> PathAlternative
+/// [111] Path -> PathAlternative
 pub(super) fn parse_Path(p: &mut Parser) {
     let marker = p.open();
     parse_PathAlternative(p);
     p.close(marker, SyntaxKind::Path);
 }
-/// [110] ObjectPath -> GraphNodePath AnnotationPath
+/// [112] ObjectPath -> GraphNodePath AnnotationPath
 pub(super) fn parse_ObjectPath(p: &mut Parser) {
     let marker = p.open();
     parse_GraphNodePath(p);
     parse_AnnotationPath(p);
     p.close(marker, SyntaxKind::ObjectPath);
 }
-/// [111] GraphNodePath -> VarOrTerm | TriplesNodePath | ReifiedTriple
+/// [113] GraphNodePath -> VarOrTerm | TriplesNodePath | ReifiedTriple
 pub(super) fn parse_GraphNodePath(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4426,7 +4456,7 @@ pub(super) fn parse_GraphNodePath(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::GraphNodePath);
 }
-/// [112] AnnotationPath -> (Reifier | AnnotationBlockPath)*
+/// [114] AnnotationPath -> (Reifier | AnnotationBlockPath)*
 pub(super) fn parse_AnnotationPath(p: &mut Parser) {
     if !p.at_any(&[SyntaxKind::Tilde, SyntaxKind::LCurlyPipe]) {
         return;
@@ -4457,7 +4487,7 @@ pub(super) fn parse_AnnotationPath(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::AnnotationPath);
 }
-/// [113] PathAlternative -> PathSequence ('|' PathSequence)*
+/// [115] PathAlternative -> PathSequence ('|' PathSequence)*
 pub(super) fn parse_PathAlternative(p: &mut Parser) {
     let marker = p.open();
     parse_PathSequence(p);
@@ -4471,7 +4501,7 @@ pub(super) fn parse_PathAlternative(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PathAlternative);
 }
-/// [114] PathSequence -> PathEltOrInverse ('/' PathEltOrInverse)*
+/// [116] PathSequence -> PathEltOrInverse ('/' PathEltOrInverse)*
 pub(super) fn parse_PathSequence(p: &mut Parser) {
     let marker = p.open();
     parse_PathEltOrInverse(p);
@@ -4485,7 +4515,7 @@ pub(super) fn parse_PathSequence(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PathSequence);
 }
-/// [115] PathEltOrInverse -> PathElt | '^' PathElt
+/// [117] PathEltOrInverse -> PathElt | '^' PathElt
 pub(super) fn parse_PathEltOrInverse(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4521,7 +4551,7 @@ pub(super) fn parse_PathEltOrInverse(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::PathEltOrInverse);
 }
-/// [116] PathElt -> PathPrimary PathMod?
+/// [118] PathElt -> PathPrimary PathMod?
 pub(super) fn parse_PathElt(p: &mut Parser) {
     let marker = p.open();
     parse_PathPrimary(p);
@@ -4530,7 +4560,7 @@ pub(super) fn parse_PathElt(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::PathElt);
 }
-/// [117] PathPrimary -> iri | 'a' | '!' PathNegatedPropertySet | '(' Path ')'
+/// [119] PathPrimary -> iri | 'a' | '!' PathNegatedPropertySet | '(' Path ')'
 pub(super) fn parse_PathPrimary(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4568,7 +4598,7 @@ pub(super) fn parse_PathPrimary(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::PathPrimary);
 }
-/// [118] PathMod -> '?' | '*' | '+'
+/// [120] PathMod -> '?' | '*' | '+'
 pub(super) fn parse_PathMod(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4597,7 +4627,7 @@ pub(super) fn parse_PathMod(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::PathMod);
 }
-/// [119] PathNegatedPropertySet -> PathOneInPropertySet | '(' (PathOneInPropertySet ('|' PathOneInPropertySet)*)? ')'
+/// [121] PathNegatedPropertySet -> PathOneInPropertySet | '(' (PathOneInPropertySet ('|' PathOneInPropertySet)*)? ')'
 pub(super) fn parse_PathNegatedPropertySet(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4648,7 +4678,7 @@ pub(super) fn parse_PathNegatedPropertySet(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::PathNegatedPropertySet);
 }
-/// [120] PathOneInPropertySet -> iri | 'a' | '^' (iri | 'a')
+/// [122] PathOneInPropertySet -> iri | 'a' | '^' (iri | 'a')
 pub(super) fn parse_PathOneInPropertySet(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4701,7 +4731,7 @@ pub(super) fn parse_PathOneInPropertySet(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::PathOneInPropertySet);
 }
-/// [121] Collection -> '(' GraphNode GraphNode* ')'
+/// [123] Collection -> '(' GraphNode GraphNode* ')'
 pub(super) fn parse_Collection(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LParen);
@@ -4746,7 +4776,7 @@ pub(super) fn parse_Collection(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::Collection);
 }
-/// [122] BlankNodePropertyList -> '[' PropertyListNotEmpty ']'
+/// [124] BlankNodePropertyList -> '[' PropertyListNotEmpty ']'
 pub(super) fn parse_BlankNodePropertyList(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LBrack);
@@ -4754,7 +4784,7 @@ pub(super) fn parse_BlankNodePropertyList(p: &mut Parser) {
     p.expect(SyntaxKind::RBrack);
     p.close(marker, SyntaxKind::BlankNodePropertyList);
 }
-/// [123] CollectionPath -> '(' GraphNodePath GraphNodePath* ')'
+/// [125] CollectionPath -> '(' GraphNodePath GraphNodePath* ')'
 pub(super) fn parse_CollectionPath(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LParen);
@@ -4799,7 +4829,7 @@ pub(super) fn parse_CollectionPath(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::CollectionPath);
 }
-/// [124] BlankNodePropertyListPath -> '[' PropertyListPathNotEmpty ']'
+/// [126] BlankNodePropertyListPath -> '[' PropertyListPathNotEmpty ']'
 pub(super) fn parse_BlankNodePropertyListPath(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LBrack);
@@ -4807,7 +4837,7 @@ pub(super) fn parse_BlankNodePropertyListPath(p: &mut Parser) {
     p.expect(SyntaxKind::RBrack);
     p.close(marker, SyntaxKind::BlankNodePropertyListPath);
 }
-/// [125] AnnotationBlockPath -> '{|' PropertyListPathNotEmpty '|}'
+/// [127] AnnotationBlockPath -> '{|' PropertyListPathNotEmpty '|}'
 pub(super) fn parse_AnnotationBlockPath(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LCurlyPipe);
@@ -4815,7 +4845,7 @@ pub(super) fn parse_AnnotationBlockPath(p: &mut Parser) {
     p.expect(SyntaxKind::PipeRCurly);
     p.close(marker, SyntaxKind::AnnotationBlockPath);
 }
-/// [126] AnnotationBlock -> '{|' PropertyListNotEmpty '|}'
+/// [128] AnnotationBlock -> '{|' PropertyListNotEmpty '|}'
 pub(super) fn parse_AnnotationBlock(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::LCurlyPipe);
@@ -4823,7 +4853,7 @@ pub(super) fn parse_AnnotationBlock(p: &mut Parser) {
     p.expect(SyntaxKind::PipeRCurly);
     p.close(marker, SyntaxKind::AnnotationBlock);
 }
-/// [127] TripleTerm -> '<<(' TripleTermSubject Verb TripleTermObject ')>>'
+/// [129] TripleTerm -> '<<(' TripleTermSubject Verb TripleTermObject ')>>'
 pub(super) fn parse_TripleTerm(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DoubleLessLParen);
@@ -4833,7 +4863,7 @@ pub(super) fn parse_TripleTerm(p: &mut Parser) {
     p.expect(SyntaxKind::RParenDoubleMore);
     p.close(marker, SyntaxKind::TripleTerm);
 }
-/// [128] ReifiedTripleSubject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | ReifiedTriple | TripleTerm
+/// [130] ReifiedTripleSubject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | ReifiedTriple | TripleTerm
 pub(super) fn parse_ReifiedTripleSubject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4909,7 +4939,7 @@ pub(super) fn parse_ReifiedTripleSubject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ReifiedTripleSubject);
 }
-/// [129] ReifiedTripleObject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | ReifiedTriple | TripleTerm
+/// [131] ReifiedTripleObject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | ReifiedTriple | TripleTerm
 pub(super) fn parse_ReifiedTripleObject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -4985,7 +5015,7 @@ pub(super) fn parse_ReifiedTripleObject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ReifiedTripleObject);
 }
-/// [130] TripleTermSubject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | TripleTerm
+/// [132] TripleTermSubject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | TripleTerm
 pub(super) fn parse_TripleTermSubject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5057,7 +5087,7 @@ pub(super) fn parse_TripleTermSubject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TripleTermSubject);
 }
-/// [131] TripleTermObject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | TripleTerm
+/// [133] TripleTermObject -> Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | TripleTerm
 pub(super) fn parse_TripleTermObject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5129,13 +5159,13 @@ pub(super) fn parse_TripleTermObject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TripleTermObject);
 }
-/// [132] TripleTermDataSubject -> iri
+/// [134] TripleTermDataSubject -> iri
 pub(super) fn parse_TripleTermDataSubject(p: &mut Parser) {
     let marker = p.open();
     parse_iri(p);
     p.close(marker, SyntaxKind::TripleTermDataSubject);
 }
-/// [133] TripleTermDataObject -> iri | RDFLiteral | NumericLiteral | BooleanLiteral | TripleTermData
+/// [135] TripleTermDataObject -> iri | RDFLiteral | NumericLiteral | BooleanLiteral | TripleTermData
 pub(super) fn parse_TripleTermDataObject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5197,7 +5227,7 @@ pub(super) fn parse_TripleTermDataObject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::TripleTermDataObject);
 }
-/// [134] ConditionalOrExpression -> ConditionalAndExpression ('||' ConditionalAndExpression)*
+/// [136] ConditionalOrExpression -> ConditionalAndExpression ('||' ConditionalAndExpression)*
 pub(super) fn parse_ConditionalOrExpression(p: &mut Parser) {
     let marker = p.open();
     parse_ConditionalAndExpression(p);
@@ -5211,7 +5241,7 @@ pub(super) fn parse_ConditionalOrExpression(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::ConditionalOrExpression);
 }
-/// [135] ConditionalAndExpression -> ValueLogical ('&&' ValueLogical)*
+/// [137] ConditionalAndExpression -> ValueLogical ('&&' ValueLogical)*
 pub(super) fn parse_ConditionalAndExpression(p: &mut Parser) {
     let marker = p.open();
     parse_ValueLogical(p);
@@ -5225,13 +5255,13 @@ pub(super) fn parse_ConditionalAndExpression(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::ConditionalAndExpression);
 }
-/// [136] ValueLogical -> RelationalExpression
+/// [138] ValueLogical -> RelationalExpression
 pub(super) fn parse_ValueLogical(p: &mut Parser) {
     let marker = p.open();
     parse_RelationalExpression(p);
     p.close(marker, SyntaxKind::ValueLogical);
 }
-/// [137] RelationalExpression -> NumericExpression ('=' NumericExpression | '!=' NumericExpression | '<' NumericExpression | '>' NumericExpression | '<=' NumericExpression | '>=' NumericExpression | 'IN' ExpressionList | 'NOT' 'IN' ExpressionList)?
+/// [139] RelationalExpression -> NumericExpression ('=' NumericExpression | '!=' NumericExpression | '<' NumericExpression | '>' NumericExpression | '<=' NumericExpression | '>=' NumericExpression | 'IN' ExpressionList | 'NOT' 'IN' ExpressionList)?
 pub(super) fn parse_RelationalExpression(p: &mut Parser) {
     let marker = p.open();
     parse_NumericExpression(p);
@@ -5301,13 +5331,13 @@ pub(super) fn parse_RelationalExpression(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::RelationalExpression);
 }
-/// [138] NumericExpression -> AdditiveExpression
+/// [140] NumericExpression -> AdditiveExpression
 pub(super) fn parse_NumericExpression(p: &mut Parser) {
     let marker = p.open();
     parse_AdditiveExpression(p);
     p.close(marker, SyntaxKind::NumericExpression);
 }
-/// [139] AdditiveExpression -> MultiplicativeExpression ('+' MultiplicativeExpression | '-' MultiplicativeExpression | (NumericLiteralPositive | NumericLiteralNegative) ('*' UnaryExpression | '/' UnaryExpression)*)*
+/// [141] AdditiveExpression -> MultiplicativeExpression ('+' MultiplicativeExpression | '-' MultiplicativeExpression | (NumericLiteralPositive | NumericLiteralNegative) ('*' UnaryExpression | '/' UnaryExpression)*)*
 pub(super) fn parse_AdditiveExpression(p: &mut Parser) {
     let marker = p.open();
     parse_MultiplicativeExpression(p);
@@ -5418,7 +5448,7 @@ pub(super) fn parse_AdditiveExpression(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::AdditiveExpression);
 }
-/// [140] MultiplicativeExpression -> UnaryExpression ('*' UnaryExpression | '/' UnaryExpression)*
+/// [142] MultiplicativeExpression -> UnaryExpression ('*' UnaryExpression | '/' UnaryExpression)*
 pub(super) fn parse_MultiplicativeExpression(p: &mut Parser) {
     let marker = p.open();
     parse_UnaryExpression(p);
@@ -5449,7 +5479,7 @@ pub(super) fn parse_MultiplicativeExpression(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::MultiplicativeExpression);
 }
-/// [141] NumericLiteralPositive -> 'INTEGER_POSITIVE' | 'DECIMAL_POSITIVE' | 'DOUBLE_POSITIVE'
+/// [143] NumericLiteralPositive -> 'INTEGER_POSITIVE' | 'DECIMAL_POSITIVE' | 'DOUBLE_POSITIVE'
 pub(super) fn parse_NumericLiteralPositive(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5478,7 +5508,7 @@ pub(super) fn parse_NumericLiteralPositive(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::NumericLiteralPositive);
 }
-/// [142] NumericLiteralNegative -> 'INTEGER_NEGATIVE' | 'DECIMAL_NEGATIVE' | 'DOUBLE_NEGATIVE'
+/// [144] NumericLiteralNegative -> 'INTEGER_NEGATIVE' | 'DECIMAL_NEGATIVE' | 'DOUBLE_NEGATIVE'
 pub(super) fn parse_NumericLiteralNegative(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5507,7 +5537,7 @@ pub(super) fn parse_NumericLiteralNegative(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::NumericLiteralNegative);
 }
-/// [143] UnaryExpression -> '!' UnaryExpression | '+' PrimaryExpression | '-' PrimaryExpression | PrimaryExpression
+/// [145] UnaryExpression -> '!' UnaryExpression | '+' PrimaryExpression | '-' PrimaryExpression | PrimaryExpression
 pub(super) fn parse_UnaryExpression(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5725,7 +5755,7 @@ pub(super) fn parse_UnaryExpression(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::UnaryExpression);
 }
-/// [144] PrimaryExpression -> BrackettedExpression | BuiltInCall | iriOrFunction | RDFLiteral | NumericLiteral | BooleanLiteral | Var | ExprTripleTerm
+/// [146] PrimaryExpression -> BrackettedExpression | BuiltInCall | iriOrFunction | RDFLiteral | NumericLiteral | BooleanLiteral | Var | ExprTripleTerm
 pub(super) fn parse_PrimaryExpression(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5938,7 +5968,7 @@ pub(super) fn parse_PrimaryExpression(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::PrimaryExpression);
 }
-/// [145] iriOrFunction -> iri ArgList?
+/// [147] iriOrFunction -> iri ArgList?
 pub(super) fn parse_iriOrFunction(p: &mut Parser) {
     let marker = p.open();
     parse_iri(p);
@@ -5947,7 +5977,7 @@ pub(super) fn parse_iriOrFunction(p: &mut Parser) {
     }
     p.close(marker, SyntaxKind::iriOrFunction);
 }
-/// [146] ExprTripleTerm -> '<<(' ExprTripleTermSubject Verb ExprTripleTermObject ')>>'
+/// [148] ExprTripleTerm -> '<<(' ExprTripleTermSubject Verb ExprTripleTermObject ')>>'
 pub(super) fn parse_ExprTripleTerm(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::DoubleLessLParen);
@@ -5957,7 +5987,7 @@ pub(super) fn parse_ExprTripleTerm(p: &mut Parser) {
     p.expect(SyntaxKind::RParenDoubleMore);
     p.close(marker, SyntaxKind::ExprTripleTerm);
 }
-/// [147] ExprTripleTermSubject -> iri | Var
+/// [149] ExprTripleTermSubject -> iri | Var
 pub(super) fn parse_ExprTripleTermSubject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -5985,7 +6015,7 @@ pub(super) fn parse_ExprTripleTermSubject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ExprTripleTermSubject);
 }
-/// [148] ExprTripleTermObject -> iri | RDFLiteral | NumericLiteral | BooleanLiteral | Var | ExprTripleTerm
+/// [150] ExprTripleTermObject -> iri | RDFLiteral | NumericLiteral | BooleanLiteral | Var | ExprTripleTerm
 pub(super) fn parse_ExprTripleTermObject(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -6052,7 +6082,7 @@ pub(super) fn parse_ExprTripleTermObject(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::ExprTripleTermObject);
 }
-/// [149] Aggregate -> 'COUNT' '(' 'DISTINCT'? ('*' | Expression) ')' | 'SUM' '(' 'DISTINCT'? Expression ')' | 'MIN' '(' 'DISTINCT'? Expression ')' | 'MAX' '(' 'DISTINCT'? Expression ')' | 'AVG' '(' 'DISTINCT'? Expression ')' | 'SAMPLE' '(' 'DISTINCT'? Expression ')' | 'GROUP_CONCAT' '(' 'DISTINCT'? Expression (';' 'SEPARATOR' '=' String)? ')'
+/// [151] Aggregate -> 'COUNT' '(' 'DISTINCT'? ('*' | Expression) ')' | 'SUM' '(' 'DISTINCT'? Expression ')' | 'MIN' '(' 'DISTINCT'? Expression ')' | 'MAX' '(' 'DISTINCT'? Expression ')' | 'AVG' '(' 'DISTINCT'? Expression ')' | 'SAMPLE' '(' 'DISTINCT'? Expression ')' | 'GROUP_CONCAT' '(' 'DISTINCT'? Expression (';' 'SEPARATOR' '=' String)? ')'
 pub(super) fn parse_Aggregate(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -6352,7 +6382,7 @@ pub(super) fn parse_Aggregate(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::Aggregate);
 }
-/// [150] SubstringExpression -> 'SUBSTR' '(' Expression ',' Expression (',' Expression)? ')'
+/// [152] SubstringExpression -> 'SUBSTR' '(' Expression ',' Expression (',' Expression)? ')'
 pub(super) fn parse_SubstringExpression(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::SUBSTR);
@@ -6367,7 +6397,7 @@ pub(super) fn parse_SubstringExpression(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::SubstringExpression);
 }
-/// [151] StrReplaceExpression -> 'REPLACE' '(' Expression ',' Expression ',' Expression (',' Expression)? ')'
+/// [153] StrReplaceExpression -> 'REPLACE' '(' Expression ',' Expression ',' Expression (',' Expression)? ')'
 pub(super) fn parse_StrReplaceExpression(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::REPLACE);
@@ -6384,7 +6414,7 @@ pub(super) fn parse_StrReplaceExpression(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::StrReplaceExpression);
 }
-/// [152] RegexExpression -> 'REGEX' '(' Expression ',' Expression (',' Expression)? ')'
+/// [154] RegexExpression -> 'REGEX' '(' Expression ',' Expression (',' Expression)? ')'
 pub(super) fn parse_RegexExpression(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::REGEX);
@@ -6399,14 +6429,14 @@ pub(super) fn parse_RegexExpression(p: &mut Parser) {
     p.expect(SyntaxKind::RParen);
     p.close(marker, SyntaxKind::RegexExpression);
 }
-/// [153] ExistsFunc -> 'EXISTS' GroupGraphPattern
+/// [155] ExistsFunc -> 'EXISTS' GroupGraphPattern
 pub(super) fn parse_ExistsFunc(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::EXISTS);
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::ExistsFunc);
 }
-/// [154] NotExistsFunc -> 'NOT' 'EXISTS' GroupGraphPattern
+/// [156] NotExistsFunc -> 'NOT' 'EXISTS' GroupGraphPattern
 pub(super) fn parse_NotExistsFunc(p: &mut Parser) {
     let marker = p.open();
     p.expect(SyntaxKind::NOT);
@@ -6414,7 +6444,7 @@ pub(super) fn parse_NotExistsFunc(p: &mut Parser) {
     parse_GroupGraphPattern(p);
     p.close(marker, SyntaxKind::NotExistsFunc);
 }
-/// [155] String -> 'STRING_LITERAL1' | 'STRING_LITERAL2' | 'STRING_LITERAL_LONG1' | 'STRING_LITERAL_LONG2'
+/// [157] String -> 'STRING_LITERAL1' | 'STRING_LITERAL2' | 'STRING_LITERAL_LONG1' | 'STRING_LITERAL_LONG2'
 pub(super) fn parse_String(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -6447,7 +6477,7 @@ pub(super) fn parse_String(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::String);
 }
-/// [156] NumericLiteralUnsigned -> 'INTEGER' | 'DECIMAL' | 'DOUBLE'
+/// [158] NumericLiteralUnsigned -> 'INTEGER' | 'DECIMAL' | 'DOUBLE'
 pub(super) fn parse_NumericLiteralUnsigned(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {
@@ -6476,7 +6506,7 @@ pub(super) fn parse_NumericLiteralUnsigned(p: &mut Parser) {
     };
     p.close(marker, SyntaxKind::NumericLiteralUnsigned);
 }
-/// [157] PrefixedName -> 'PNAME_LN' | 'PNAME_NS'
+/// [159] PrefixedName -> 'PNAME_LN' | 'PNAME_NS'
 pub(super) fn parse_PrefixedName(p: &mut Parser) {
     let marker = p.open();
     match p.nth(0) {

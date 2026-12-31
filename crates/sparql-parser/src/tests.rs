@@ -232,3 +232,33 @@ fn tokenize_nill() {
         ]
     )
 }
+
+#[test]
+fn tokenize_named_subquery() {
+    let tokens = lex_all("WITH %cities AS include %1_ä");
+    assert_eq!(
+        tokens,
+        vec![
+            SyntaxKind::WITH,
+            SyntaxKind::NAMED_SUBQUERY_NAME,
+            SyntaxKind::AS,
+            SyntaxKind::INCLUDE,
+            SyntaxKind::NAMED_SUBQUERY_NAME,
+        ]
+    )
+}
+
+#[test]
+fn tokenize_percent_encoding_is_not_a_subquery_name() {
+    // NOTE: `%20` on its own is a valid subquery name,
+    // inside of IRIs and local names it must stay part of the surrounding token
+    let tokens = lex_all("<a%20b> ns:a%20b ns:%20");
+    assert_eq!(
+        tokens,
+        vec![
+            SyntaxKind::IRIREF,
+            SyntaxKind::PNAME_LN,
+            SyntaxKind::PNAME_LN,
+        ]
+    )
+}

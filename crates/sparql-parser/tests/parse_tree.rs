@@ -85,3 +85,10 @@ fn error_recovery_garbage() {
 fn error_recovery_incomplete_select_clause() {
     insta::assert_snapshot!(check_query("SELECT ?a ? WHERE { }"));
 }
+
+#[test]
+fn named_subquery() {
+    insta::assert_snapshot!(check_query(
+        "WITH %a AS { ?s ?p ?o } SELECT ?s WHERE { { SELECT ?s WHERE { INCLUDE %a } } }"
+    ));
+}

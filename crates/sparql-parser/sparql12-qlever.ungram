@@ -1,0 +1,174 @@
+// SPARQL 1.2 (see sparql12.ungram) + QLever-specific language extensions.
+//
+// Named subqueries (https://github.com/ad-freiburg/qlever/pull/3238):
+//   WITH %name AS { ... }   between the prologue and the query body
+//   INCLUDE %name           as graph pattern
+//
+// NOTE: every deviation from sparql12.ungram is marked with "QLever extension".
+
+QueryUnit = Query
+// NOTE: QLever extension, SPARQL 1.2 has no NamedSubqueryDefinition* here
+Query = Prologue NamedSubqueryDefinition* ( SelectQuery | ConstructQuery | DescribeQuery | AskQuery ) ValuesClause
+// NOTE: QLever extension, not part of SPARQL 1.2
+NamedSubqueryDefinition = 'WITH' 'NAMED_SUBQUERY_NAME' 'AS' GroupGraphPattern
+UpdateUnit = Update
+Prologue = ( BaseDecl | PrefixDecl | VersionDecl )*
+BaseDecl = 'BASE' 'IRIREF'
+PrefixDecl = 'PREFIX' 'PNAME_NS' 'IRIREF'
+VersionDecl = 'VERSION' VersionSpecifier
+VersionSpecifier = 'STRING_LITERAL1' | 'STRING_LITERAL2'
+SelectQuery = SelectClause DatasetClause* WhereClause SolutionModifier
+SubSelect = SelectClause WhereClause SolutionModifier ValuesClause
+SelectClause = 'SELECT' ( 'DISTINCT' | 'REDUCED' )? ( ( Var | ( '(' Expression 'AS' Var ')' ) ) ( Var | ( '(' Expression 'AS' Var ')' ) )* | '*' )
+ConstructQuery = 'CONSTRUCT' ( ConstructTemplate DatasetClause* WhereClause SolutionModifier | DatasetClause* 'WHERE' '{' TriplesTemplate? '}' SolutionModifier )
+DescribeQuery = 'DESCRIBE' ( VarOrIri VarOrIri* | '*' ) DatasetClause* WhereClause? SolutionModifier
+AskQuery = 'ASK' DatasetClause* WhereClause SolutionModifier
+DatasetClause = 'FROM' ( DefaultGraphClause | NamedGraphClause )
+DefaultGraphClause = SourceSelector
+NamedGraphClause = 'NAMED' SourceSelector
+SourceSelector = iri
+WhereClause = 'WHERE'? GroupGraphPattern
+SolutionModifier = GroupClause? HavingClause? OrderClause? LimitOffsetClauses?
+GroupClause = 'GROUP' 'BY' GroupCondition GroupCondition*
+GroupCondition = BuiltInCall | FunctionCall | '(' Expression ( 'AS' Var )? ')' | Var
+HavingClause = 'HAVING' HavingCondition HavingCondition*
+HavingCondition = Constraint
+OrderClause = 'ORDER' 'BY' OrderCondition OrderCondition*
+OrderCondition = ( ( 'ASC' | 'DESC' ) BrackettedExpression ) | ( Constraint | Var )
+LimitOffsetClauses = LimitClause OffsetClause? | OffsetClause LimitClause?
+LimitClause = 'LIMIT' 'INTEGER'
+OffsetClause = 'OFFSET' 'INTEGER'
+ValuesClause = ( 'VALUES' DataBlock )?
+Update = Prologue ( UpdateOne ( ';' Update )? )?
+UpdateOne = Load | Clear | Drop | Add | Move | Copy | Create | DeleteWhere | Modify | InsertData | DeleteData
+Load = 'LOAD' 'SILENT'? iri ( 'INTO' GraphRef )?
+Clear = 'CLEAR' 'SILENT'? GraphRefAll
+Drop = 'DROP' 'SILENT'? GraphRefAll
+Create = 'CREATE' 'SILENT'? GraphRef
+Add = 'ADD' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
+Move = 'MOVE' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
+Copy = 'COPY' 'SILENT'? GraphOrDefault 'TO' GraphOrDefault
+InsertData = 'INSERT_DATA' QuadData
+DeleteData = 'DELETE_DATA' QuadData
+DeleteWhere = 'DELETE_WHERE' QuadPattern
+Modify = ( 'WITH' iri )? ( DeleteClause InsertClause? | InsertClause ) UsingClause* 'WHERE' GroupGraphPattern
+DeleteClause = 'DELETE' QuadPattern
+InsertClause = 'INSERT' QuadPattern
+UsingClause = 'USING' ( iri | 'NAMED' iri )
+GraphOrDefault = 'DEFAULT' | 'GRAPH'? iri
+GraphRef = 'GRAPH' iri
+GraphRefAll = GraphRef | 'DEFAULT' | 'NAMED' | 'ALL'
+QuadPattern = '{' Quads '}'
+QuadData = '{' Quads '}'
+Quads = TriplesTemplate? ( QuadsNotTriples '.'? TriplesTemplate? )*
+QuadsNotTriples = 'GRAPH' VarOrIri '{' TriplesTemplate? '}'
+TriplesTemplate = TriplesSameSubject ( '.' TriplesTemplate? )?
+GroupGraphPattern = '{' ( SubSelect | GroupGraphPatternSub ) '}'
+GroupGraphPatternSub = TriplesBlock? ( GraphPatternNotTriples '.'? TriplesBlock? )*
+TriplesBlock = TriplesSameSubjectPath ( '.' TriplesBlock? )?
+ReifiedTripleBlock = ReifiedTriple PropertyList
+ReifiedTripleBlockPath = ReifiedTriple PropertyListPath
+// NOTE: QLever extension, SPARQL 1.2 has no IncludeClause here
+GraphPatternNotTriples = GroupOrUnionGraphPattern | OptionalGraphPattern | MinusGraphPattern | GraphGraphPattern | ServiceGraphPattern | Filter | Bind | InlineData | IncludeClause
+// NOTE: QLever extension, not part of SPARQL 1.2
+// WARNING: QLever only accepts this as the entire body of a subquery with an
+// explicit SELECT clause. The grammar is more permissive on purpose.
+IncludeClause = 'INCLUDE' 'NAMED_SUBQUERY_NAME'
+OptionalGraphPattern = 'OPTIONAL' GroupGraphPattern
+GraphGraphPattern = 'GRAPH' VarOrIri GroupGraphPattern
+ServiceGraphPattern = 'SERVICE' 'SILENT'? VarOrIri GroupGraphPattern
+Bind = 'BIND' '(' Expression 'AS' Var ')'
+InlineData = 'VALUES' DataBlock
+DataBlock = InlineDataOneVar | InlineDataFull
+InlineDataOneVar = Var '{' DataBlockValue* '}'
+InlineDataFull = ( 'NIL' | '(' Var* ')' ) '{' ( '(' DataBlockValue* ')' | 'NIL' )* '}'
+DataBlockValue = iri | RDFLiteral | NumericLiteral | BooleanLiteral | 'UNDEF' | TripleTermData
+Reifier = '~' VarOrReifierId?
+VarOrReifierId = Var | iri | BlankNode
+MinusGraphPattern = 'MINUS' GroupGraphPattern
+GroupOrUnionGraphPattern = GroupGraphPattern ( 'UNION' GroupGraphPattern )*
+Filter = 'FILTER' Constraint
+Constraint = BrackettedExpression | BuiltInCall | FunctionCall
+FunctionCall = iri ArgList
+ArgList = 'NIL' | '(' 'DISTINCT'? Expression ( ',' Expression )* ')'
+ExpressionList = 'NIL' | '(' Expression ( ',' Expression )* ')'
+ConstructTemplate = '{' ConstructTriples? '}'
+ConstructTriples = TriplesSameSubject ( '.' ConstructTriples? )?
+TriplesSameSubject = VarOrTerm PropertyListNotEmpty | TriplesNode PropertyList | ReifiedTripleBlock
+PropertyList = PropertyListNotEmpty?
+PropertyListNotEmpty = Verb ObjectList ( ';' ( Verb ObjectList )? )*
+Verb = VarOrIri | 'a'
+ObjectList = Object ( ',' Object )*
+Object = GraphNode Annotation
+TriplesSameSubjectPath = VarOrTerm PropertyListPathNotEmpty | TriplesNodePath PropertyListPath | ReifiedTripleBlockPath
+PropertyListPath = PropertyListPathNotEmpty?
+PropertyListPathNotEmpty = ( VerbPath | VerbSimple ) ObjectListPath ( ';' ( ( VerbPath | VerbSimple ) ObjectListPath )? )*
+VerbPath = Path
+VerbSimple = Var
+ObjectListPath = ObjectPath ( ',' ObjectPath )*
+ObjectPath = GraphNodePath AnnotationPath
+Path = PathAlternative
+PathAlternative = PathSequence ( '|' PathSequence )*
+PathSequence = PathEltOrInverse ( '/' PathEltOrInverse )*
+PathElt = PathPrimary PathMod?
+PathEltOrInverse = PathElt | '^' PathElt
+PathMod = '?' | '*' | '+'
+PathPrimary = iri | 'a' | '!' PathNegatedPropertySet | '(' Path ')'
+PathNegatedPropertySet = PathOneInPropertySet | '(' ( PathOneInPropertySet ( '|' PathOneInPropertySet )* )? ')'
+PathOneInPropertySet = iri | 'a' | '^' ( iri | 'a' )
+TriplesNode = Collection | BlankNodePropertyList
+BlankNodePropertyList = '[' PropertyListNotEmpty ']'
+TriplesNodePath = CollectionPath | BlankNodePropertyListPath
+BlankNodePropertyListPath = '[' PropertyListPathNotEmpty ']'
+Collection = '(' GraphNode GraphNode* ')'
+CollectionPath = '(' GraphNodePath GraphNodePath* ')'
+AnnotationPath = ( Reifier | AnnotationBlockPath )*
+AnnotationBlockPath = '{|' PropertyListPathNotEmpty '|}'
+Annotation = ( Reifier | AnnotationBlock )*
+AnnotationBlock = '{|' PropertyListNotEmpty '|}'
+GraphNode = VarOrTerm | TriplesNode | ReifiedTriple
+GraphNodePath = VarOrTerm | TriplesNodePath | ReifiedTriple
+VarOrTerm = Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | 'NIL' | TripleTerm
+ReifiedTriple = '<<' ReifiedTripleSubject Verb ReifiedTripleObject Reifier? '>>'
+ReifiedTripleSubject = Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | ReifiedTriple | TripleTerm
+ReifiedTripleObject = Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | ReifiedTriple | TripleTerm
+TripleTerm = '<<(' TripleTermSubject Verb TripleTermObject ')>>'
+TripleTermSubject = Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | TripleTerm
+TripleTermObject = Var | iri | RDFLiteral | NumericLiteral | BooleanLiteral | BlankNode | TripleTerm
+TripleTermData = '<<(' TripleTermDataSubject ( iri | 'a' ) TripleTermDataObject ')>>'
+TripleTermDataSubject = iri
+TripleTermDataObject = iri | RDFLiteral | NumericLiteral | BooleanLiteral | TripleTermData
+VarOrIri = Var | iri
+Var = 'VAR1' | 'VAR2'
+Expression = ConditionalOrExpression
+ConditionalOrExpression = ConditionalAndExpression ( '||' ConditionalAndExpression )*
+ConditionalAndExpression = ValueLogical ( '&&' ValueLogical )*
+ValueLogical = RelationalExpression
+RelationalExpression = NumericExpression ( '=' NumericExpression | '!=' NumericExpression | '<' NumericExpression | '>' NumericExpression | '<=' NumericExpression | '>=' NumericExpression | 'IN' ExpressionList | 'NOT' 'IN' ExpressionList )?
+NumericExpression = AdditiveExpression
+AdditiveExpression = MultiplicativeExpression ( '+' MultiplicativeExpression | '-' MultiplicativeExpression | ( NumericLiteralPositive | NumericLiteralNegative ) ( ( '*' UnaryExpression ) | ( '/' UnaryExpression ) )* )*
+MultiplicativeExpression = UnaryExpression ( '*' UnaryExpression | '/' UnaryExpression )*
+UnaryExpression = '!' UnaryExpression | '+' PrimaryExpression | '-' PrimaryExpression | PrimaryExpression
+PrimaryExpression = BrackettedExpression | BuiltInCall | iriOrFunction | RDFLiteral | NumericLiteral | BooleanLiteral | Var | ExprTripleTerm
+ExprTripleTerm = '<<(' ExprTripleTermSubject Verb ExprTripleTermObject ')>>'
+ExprTripleTermSubject = iri | Var
+ExprTripleTermObject = iri | RDFLiteral | NumericLiteral | BooleanLiteral | Var | ExprTripleTerm
+BrackettedExpression = '(' Expression ')'
+BuiltInCall = Aggregate | 'STR' '(' Expression ')' | 'LANG' '(' Expression ')' | 'LANGMATCHES' '(' Expression ',' Expression ')' | 'LANGDIR' '(' Expression ')' | 'DATATYPE' '(' Expression ')' | 'BOUND' '(' Var ')' | 'IRI' '(' Expression ')' | 'URI' '(' Expression ')' | 'BNODE' ( '(' Expression ')' | 'NIL' ) | 'RAND' 'NIL' | 'ABS' '(' Expression ')' | 'CEIL' '(' Expression ')' | 'FLOOR' '(' Expression ')' | 'ROUND' '(' Expression ')' | 'CONCAT' ExpressionList | SubstringExpression | 'STRLEN' '(' Expression ')' | StrReplaceExpression | 'UCASE' '(' Expression ')' | 'LCASE' '(' Expression ')' | 'ENCODE_FOR_URI' '(' Expression ')' | 'CONTAINS' '(' Expression ',' Expression ')' | 'STRSTARTS' '(' Expression ',' Expression ')' | 'STRENDS' '(' Expression ',' Expression ')' | 'STRBEFORE' '(' Expression ',' Expression ')' | 'STRAFTER' '(' Expression ',' Expression ')' | 'YEAR' '(' Expression ')' | 'MONTH' '(' Expression ')' | 'DAY' '(' Expression ')' | 'HOURS' '(' Expression ')' | 'MINUTES' '(' Expression ')' | 'SECONDS' '(' Expression ')' | 'TIMEZONE' '(' Expression ')' | 'TZ' '(' Expression ')' | 'NOW' 'NIL' | 'UUID' 'NIL' | 'STRUUID' 'NIL' | 'MD5' '(' Expression ')' | 'SHA1' '(' Expression ')' | 'SHA256' '(' Expression ')' | 'SHA384' '(' Expression ')' | 'SHA512' '(' Expression ')' | 'COALESCE' ExpressionList | 'IF' '(' Expression ',' Expression ',' Expression ')' | 'STRLANG' '(' Expression ',' Expression ')' | 'STRLANGDIR' '(' Expression ',' Expression ',' Expression ')' | 'STRDT' '(' Expression ',' Expression ')' | 'sameTerm' '(' Expression ',' Expression ')' | 'isIRI' '(' Expression ')' | 'isURI' '(' Expression ')' | 'isBLANK' '(' Expression ')' | 'isLITERAL' '(' Expression ')' | 'isNUMERIC' '(' Expression ')' | 'hasLANG' '(' Expression ')' | 'hasLANGDIR' '(' Expression ')' | RegexExpression | ExistsFunc | NotExistsFunc | 'isTRIPLE' '(' Expression ')' | 'TRIPLE' '(' Expression ',' Expression ',' Expression ')' | 'SUBJECT' '(' Expression ')' | 'PREDICATE' '(' Expression ')' | 'OBJECT' '(' Expression ')'
+RegexExpression = 'REGEX' '(' Expression ',' Expression ( ',' Expression )? ')'
+SubstringExpression = 'SUBSTR' '(' Expression ',' Expression ( ',' Expression )? ')'
+StrReplaceExpression = 'REPLACE' '(' Expression ',' Expression ',' Expression ( ',' Expression )? ')'
+ExistsFunc = 'EXISTS' GroupGraphPattern
+NotExistsFunc = 'NOT' 'EXISTS' GroupGraphPattern
+Aggregate = 'COUNT' '(' 'DISTINCT'? ( '*' | Expression ) ')' | 'SUM' '(' 'DISTINCT'? Expression ')' | 'MIN' '(' 'DISTINCT'? Expression ')' | 'MAX' '(' 'DISTINCT'? Expression ')' | 'AVG' '(' 'DISTINCT'? Expression ')' | 'SAMPLE' '(' 'DISTINCT'? Expression ')' | 'GROUP_CONCAT' '(' 'DISTINCT'? Expression ( ';' 'SEPARATOR' '=' String )? ')'
+iriOrFunction = iri ArgList?
+RDFLiteral = String ( 'LANG_DIR' | '^^' iri )?
+NumericLiteral = NumericLiteralUnsigned | NumericLiteralPositive | NumericLiteralNegative
+NumericLiteralUnsigned = 'INTEGER' | 'DECIMAL' | 'DOUBLE'
+NumericLiteralPositive = 'INTEGER_POSITIVE' | 'DECIMAL_POSITIVE' | 'DOUBLE_POSITIVE'
+NumericLiteralNegative = 'INTEGER_NEGATIVE' | 'DECIMAL_NEGATIVE' | 'DOUBLE_NEGATIVE'
+BooleanLiteral = 'true' | 'false'
+String = 'STRING_LITERAL1' | 'STRING_LITERAL2' | 'STRING_LITERAL_LONG1' | 'STRING_LITERAL_LONG2'
+iri = 'IRIREF' | PrefixedName
+PrefixedName = 'PNAME_LN' | 'PNAME_NS'
+BlankNode = 'BLANK_NODE_LABEL' | 'ANON'
