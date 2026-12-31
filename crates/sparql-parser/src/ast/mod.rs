@@ -405,6 +405,7 @@ pub enum GraphPatternNotTriples {
     Filter(Filter),
     Bind(Bind),
     InlineData(InlineData),
+    IncludeClause(IncludeClause),
 }
 
 impl GraphPatternNotTriples {
@@ -420,6 +421,7 @@ impl GraphPatternNotTriples {
             GraphPatternNotTriples::Filter(_filter) => None,
             GraphPatternNotTriples::Bind(_bind) => None,
             GraphPatternNotTriples::InlineData(_inline_data) => None,
+            GraphPatternNotTriples::IncludeClause(_include_clause) => None,
         }
     }
 }
@@ -480,6 +482,61 @@ pub struct Bind {
 #[derive(Debug, PartialEq, Clone)]
 pub struct InlineData {
     syntax: SyntaxNode,
+}
+
+/// QLever extension: `WITH %name AS { ... }`
+#[derive(Debug, PartialEq)]
+pub struct NamedSubqueryDefinition {
+    syntax: SyntaxNode,
+}
+
+impl NamedSubqueryDefinition {
+    /// The name of the subquery, including the leading `%`.
+    pub fn name(&self) -> Option<String> {
+        named_subquery_name(&self.syntax)
+    }
+
+    pub fn group_graph_pattern(&self) -> Option<GroupGraphPattern> {
+        self.syntax.children().find_map(GroupGraphPattern::cast)
+    }
+}
+
+/// QLever extension: `INCLUDE %name`
+#[derive(Debug, PartialEq)]
+pub struct IncludeClause {
+    syntax: SyntaxNode,
+}
+
+impl IncludeClause {
+    /// The name of the included subquery, including the leading `%`.
+    pub fn name(&self) -> Option<String> {
+        named_subquery_name(&self.syntax)
+    }
+
+    /// The definition of the included subquery.
+    ///
+    /// NOTE: Only definitions that end before the `INCLUDE` count. A definition
+    ///       can therefore never include itself, not even indirectly, so
+    ///       following includes always terminates.
+    pub fn definition(&self) -> Option<NamedSubqueryDefinition> {
+        let name = self.name()?;
+        let start = self.syntax.text_range().start();
+        self.syntax
+            .ancestors()
+            .find(|ancestor| ancestor.kind() == SyntaxKind::Query)?
+            .children()
+            .filter_map(NamedSubqueryDefinition::cast)
+            .take_while(|definition| definition.syntax.text_range().end() <= start)
+            .filter(|definition| definition.name().as_ref() == Some(&name))
+            .last()
+    }
+}
+
+fn named_subquery_name(node: &SyntaxNode) -> Option<String> {
+    node.children_with_tokens()
+        .filter_map(|child| child.into_token())
+        .find(|token| token.kind() == SyntaxKind::NAMED_SUBQUERY_NAME)
+        .map(|token| token.text().to_string())
 }
 
 /// The trailing `VALUES` clause of a query or sub select.
@@ -1485,6 +1542,61 @@ impl AstNode for InlineData {
     }
 }
 
+impl AstNode for NamedSubqueryDefinition {
+    #[inline]
+    fn kind() -> SyntaxKind {
+        SyntaxKind::NamedSubqueryDefinition
+    }
+
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+
+    fn visible_variables(&self) -> Vec<Var> {
+        self.group_graph_pattern()
+            .map(|ggp| ggp.visible_variables())
+            .unwrap_or_default()
+    }
+}
+
+impl AstNode for IncludeClause {
+    #[inline]
+    fn kind() -> SyntaxKind {
+        SyntaxKind::IncludeClause
+    }
+
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+
+    /// The variables of the included subquery.
+    ///
+    /// NOTE: The returned nodes are located in the definition, not in the `INCLUDE`.
+    fn visible_variables(&self) -> Vec<Var> {
+        self.definition()
+            .map(|definition| definition.visible_variables())
+            .unwrap_or_default()
+    }
+}
+
 impl AstNode for ValuesClause {
     #[inline]
     fn kind() -> SyntaxKind {
@@ -1801,6 +1913,7 @@ impl AstNode for GraphPatternNotTriples {
                 | SyntaxKind::Filter
                 | SyntaxKind::Bind
                 | SyntaxKind::InlineData
+                | SyntaxKind::IncludeClause
         )
     }
 
@@ -1829,6 +1942,9 @@ impl AstNode for GraphPatternNotTriples {
             SyntaxKind::InlineData => {
                 Some(GraphPatternNotTriples::InlineData(InlineData::cast(child)?))
             }
+            SyntaxKind::IncludeClause => Some(GraphPatternNotTriples::IncludeClause(
+                IncludeClause::cast(child)?,
+            )),
             _ => None,
         }
     }
@@ -1844,6 +1960,7 @@ impl AstNode for GraphPatternNotTriples {
             GraphPatternNotTriples::Filter(x) => x.syntax(),
             GraphPatternNotTriples::Bind(x) => x.syntax(),
             GraphPatternNotTriples::InlineData(x) => x.syntax(),
+            GraphPatternNotTriples::IncludeClause(x) => x.syntax(),
         }
     }
 
@@ -1857,6 +1974,7 @@ impl AstNode for GraphPatternNotTriples {
             GraphPatternNotTriples::Filter(x) => x.visible_variables(),
             GraphPatternNotTriples::Bind(x) => x.visible_variables(),
             GraphPatternNotTriples::InlineData(x) => x.visible_variables(),
+            GraphPatternNotTriples::IncludeClause(x) => x.visible_variables(),
         }
     }
 }

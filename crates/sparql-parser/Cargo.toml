@@ -1,6 +1,6 @@
 [package]
 name = "ll-sparql-parser"
-version = "3.8.0"
+version = "3.9.0"
 edition = "2021"
 authors = ["Ioannis Nezis <ioannis@nezis.de>"]
 description = "A resilient LL parser for SPARQL 1.2"

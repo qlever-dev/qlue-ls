@@ -2,8 +2,9 @@ use rowan::TextRange;
 
 use crate::{
     ast::{
-        AstNode, BlankPropertyList, Expression, GraphGraphPattern, GroupGraphPattern, QueryUnit,
-        SelectQuery, Triple, TriplesBlock, UpdateUnit, WhereClause,
+        AstNode, BlankPropertyList, Expression, GraphGraphPattern, GraphPatternNotTriples,
+        GroupGraphPattern, IncludeClause, NamedSubqueryDefinition, QueryUnit, SelectQuery, Triple,
+        TriplesBlock, UpdateUnit, WhereClause,
     },
     parse, parse_query, print_full_tree,
     syntax_kind::SyntaxKind,
@@ -463,4 +464,65 @@ fn update_prologue() {
             .collect::<Vec<_>>(),
         vec!["ex"]
     );
+}
+
+fn var_names(node: &impl AstNode) -> Vec<String> {
+    node.visible_variables()
+        .into_iter()
+        .map(|var| var.text())
+        .collect()
+}
+
+#[test]
+fn named_subquery_definition() {
+    let input = "WITH %a AS { SELECT ?s { ?s ?p ?o } } SELECT * { INCLUDE %a }";
+    let definition = parse_query(input)
+        .0
+        .descendants()
+        .find_map(NamedSubqueryDefinition::cast)
+        .unwrap();
+    assert_eq!(definition.name().as_deref(), Some("%a"));
+    assert!(definition.group_graph_pattern().is_some());
+    assert_eq!(var_names(&definition), vec!["?s"]);
+}
+
+#[test]
+fn include_clause_visible_variables() {
+    // NOTE: `%b` includes `%a`
+    let input = "WITH %a AS { ?s ?p ?o } WITH %b AS { SELECT * { INCLUDE %a } } \
+                 SELECT * { INCLUDE %b }";
+    let query = QueryUnit::cast(parse_query(input).0).unwrap();
+    let patterns = query
+        .select_query()
+        .unwrap()
+        .where_clause()
+        .unwrap()
+        .group_graph_pattern()
+        .unwrap()
+        .group_pattern_not_triples();
+    assert_eq!(patterns.len(), 1);
+    let GraphPatternNotTriples::IncludeClause(include) = &patterns[0] else {
+        panic!("expected an INCLUDE");
+    };
+    assert_eq!(include.name().as_deref(), Some("%b"));
+    assert_eq!(var_names(&patterns[0]), vec!["?s", "?p", "?o"]);
+    assert_eq!(var_names(&query), vec!["?s", "?p", "?o"]);
+}
+
+#[test]
+fn unresolvable_include_clause() {
+    for input in [
+        "SELECT * { INCLUDE %a }",
+        "SELECT * { INCLUDE }",
+        "WITH %a AS { INCLUDE %a } SELECT * { ?s ?p ?o }",
+        "WITH %a AS { INCLUDE %b } WITH %b AS { ?s ?p ?o } SELECT * { ?s ?p ?o }",
+    ] {
+        let include = parse_query(input)
+            .0
+            .descendants()
+            .find_map(IncludeClause::cast)
+            .unwrap();
+        assert_eq!(include.definition(), None, "{input}");
+        assert!(include.visible_variables().is_empty(), "{input}");
+    }
 }
