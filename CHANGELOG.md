@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-31
+
 ### Added
 
 - support for QLever's named subqueries. `WITH %name AS { ... }` before the
