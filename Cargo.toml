@@ -20,8 +20,16 @@ priority = "optional"
 # NOTE: explicit assets, otherwise cargo-deb's `$auto` also ships the cdylib
 # (`libqlue_ls.so`), which only exists for the WASM build.
 assets = [
-	["target/release/qlue-ls", "usr/bin/", "755"],
-	["README.md", "usr/share/doc/qlue-ls/", "644"],
+	[
+		"target/release/qlue-ls",
+		"usr/bin/",
+		"755",
+	],
+	[
+		"README.md",
+		"usr/share/doc/qlue-ls/",
+		"644",
+	],
 ]
 
 [lib]
@@ -64,7 +72,7 @@ serde_json = "1.0.145"
 serde_repr = "0.1.19"
 
 # SPARQL parser
-ll-sparql-parser = "3.7.0"
+ll-sparql-parser = "3.8.0"
 # ll-sparql-parser = { path = "./crates/sparql-parser/" }
 
 # Templating
