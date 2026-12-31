@@ -223,6 +223,34 @@ SELECT * WHERE {
 **Fix:** the code action *remove prefix declaration* removes it,
 with [`prefixes.remove_unused`](03_configuration.md#prefixesremove_unused) it happens automatically.
 
+### Unused named subquery { #unused-named-subquery }
+
+`unused-named-subquery`
+
+A named subquery is defined, but never included (QLever only).
+
+```sparql
+WITH %cities AS {
+#^^^^^^^^^^^
+  ?city <population> ?population
+}
+SELECT * WHERE {
+  ?country <capital> ?capital
+}
+```
+
+**Fix:** remove the definition, or include it.
+
+```sparql
+WITH %cities AS {
+  ?city <population> ?population
+}
+SELECT * WHERE {
+  ?country <capital> ?city
+  { SELECT ?city ?population WHERE { INCLUDE %cities } }
+}
+```
+
 ### Duplicate prefix declaration { #duplicate-prefix-declaration }
 
 `duplicate-prefix-declaration`

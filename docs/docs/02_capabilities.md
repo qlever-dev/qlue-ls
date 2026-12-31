@@ -121,6 +121,7 @@ see [Diagnostics](diagnostics.md) for an example of each:
 | ❌ error     | [groupby star selection](diagnostics.md#groupby-star-selection)                  | `*` is selected in a query with a group by clause                                        |
 | ❌ error     | [invalid projection variable](diagnostics.md#invalid-projection-var)             | projection variable is already defined                                                   |
 | ⚠️  warning | [unused prefix](diagnostics.md#unused-prefix-declaration)                        | a declared prefix is not used                                                            |
+| ⚠️  warning | [unused named subquery](diagnostics.md#unused-named-subquery)                    | a named subquery is defined, but never included (QLever only)                            |
 | ⚠️  warning | [duplicate prefix declaration](diagnostics.md#duplicate-prefix-declaration)      | the same prefix is declared multiple times                                               |
 | ⚠️  warning | [unbound bind variable](diagnostics.md#unbound-bind-var)                         | a variable in a `BIND` expression is not bound before it                                 |
 | ⚠️  warning | [unbound select expression variable](diagnostics.md#unbound-select-expr-var)     | a variable in a `SELECT` expression is not bound in the query body                       |

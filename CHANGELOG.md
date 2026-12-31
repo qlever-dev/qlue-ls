@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{ SELECT ?n WHERE { INCLUDE %numbers } }`.
 - new error for an `INCLUDE %name` without a definition `WITH %name AS { ... }`
   before it. QLever rejects such queries.
+- new warning for a named subquery `WITH %name AS { ... }` that is never
+  included.
 
 ## [3.14.1] - 2026-12-30
 
