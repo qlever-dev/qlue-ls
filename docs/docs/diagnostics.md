@@ -45,6 +45,34 @@ SELECT ?name WHERE {
 }
 ```
 
+### Undeclared named subquery { #undeclared-named-subquery }
+
+`undeclared-named-subquery`
+
+An `INCLUDE` refers to a named subquery that is not defined before it (QLever only).
+
+```sparql
+WITH %cities AS {
+  ?city <population> ?population
+}
+SELECT * WHERE {
+  { SELECT ?city WHERE { INCLUDE %city } }
+#                        ^^^^^^^^^^^^^
+}
+```
+
+**Fix:** correct the name, or define the named subquery.
+A named subquery that is included by another one has to be defined first.
+
+```sparql
+WITH %cities AS {
+  ?city <population> ?population
+}
+SELECT * WHERE {
+  { SELECT ?city WHERE { INCLUDE %cities } }
+}
+```
+
 ### Ungrouped select variable { #ungrouped-select-var }
 
 `ungrouped-select-var`

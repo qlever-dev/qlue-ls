@@ -11,7 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - support for QLever's named subqueries. `WITH %name AS { ... }` before the
   query and `INCLUDE %name` inside of it are no longer reported as syntax
-  errors, and are now formatted and highlighted.
+  errors, and are now formatted and highlighted. The diagnostics know which
+  variables an `INCLUDE` binds, for example `?n` in
+  `{ SELECT ?n WHERE { INCLUDE %numbers } }`.
+- new error for an `INCLUDE %name` without a definition `WITH %name AS { ... }`
+  before it. QLever rejects such queries.
 
 ## [3.14.1] - 2026-12-30
 

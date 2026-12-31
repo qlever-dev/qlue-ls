@@ -19,6 +19,7 @@ pub mod unbound_order_by_variable;
 pub mod unbound_select_expression_variable;
 pub mod unbound_select_variable;
 pub mod uncompacted_uri;
+pub mod undeclared_named_subquery;
 pub mod undeclared_prefix;
 pub mod ungrouped_order_by_variable;
 pub mod ungrouped_select_variable;
@@ -102,6 +103,7 @@ pub(super) async fn handle_diagnostic_request(
     add_diagnostic!(unbound_bind_variable::diagnostics);
     add_diagnostic!(unbound_filter_variable::diagnostics);
     add_diagnostic!(filter_defeats_optional::diagnostics);
+    add_diagnostic!(undeclared_named_subquery::diagnostics);
     add_scope_diagnostic!(unbound_group_by_variable::diagnostics);
     add_scope_diagnostic!(unbound_group_by_expression_variable::diagnostics);
     add_scope_diagnostic!(unbound_having_variable::diagnostics);

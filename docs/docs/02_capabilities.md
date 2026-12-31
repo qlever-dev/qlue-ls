@@ -116,6 +116,7 @@ see [Diagnostics](diagnostics.md) for an example of each:
 | :---------- | :------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
 | ❌ error     | [syntax error](diagnostics.md#syntax-error)                                      | the query contains a syntax error                                                        |
 | ❌ error     | [undeclared prefix](diagnostics.md#undeclared-prefix)                            | a used prefix is not declared                                                            |
+| ❌ error     | [undeclared named subquery](diagnostics.md#undeclared-named-subquery)            | an `INCLUDE` refers to a named subquery that is not defined before it (QLever only)      |
 | ❌ error     | [ungrouped select variable](diagnostics.md#ungrouped-select-var)                 | a selected variable is not in the group by clause                                        |
 | ❌ error     | [groupby star selection](diagnostics.md#groupby-star-selection)                  | `*` is selected in a query with a group by clause                                        |
 | ❌ error     | [invalid projection variable](diagnostics.md#invalid-projection-var)             | projection variable is already defined                                                   |
