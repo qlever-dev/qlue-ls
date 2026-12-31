@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- support for QLever's named subqueries. `WITH %name AS { ... }` before the
+  query and `INCLUDE %name` inside of it are no longer reported as syntax
+  errors, and are now formatted and highlighted.
+
 ## [3.14.1] - 2026-12-30
 
 ### Fixed
