@@ -1119,9 +1119,9 @@ checksum = "6373607a59f0be73a39b6fe456b8192fcc3585f602af20751600e974dd455e77"
 
 [[package]]
 name = "ll-sparql-parser"
-version = "3.8.0"
+version = "3.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42bfae1d9164a65d2e0b4e443e9a91fe7e9f428d581da281f7aeb54e0a18a85b"
+checksum = "58dc9cbd48d10c489642719e110f0d159698640f45a63fc888abb2673e447dd8"
 dependencies = [
  "logos",
  "prettyplease",
