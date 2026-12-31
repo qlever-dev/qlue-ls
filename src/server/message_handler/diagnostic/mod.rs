@@ -179,6 +179,11 @@ fn bound_variables(element: SyntaxNode) -> Vec<Var> {
             | None => Vec::new(),
             Some(GraphPatternNotTriples::Bind(bind)) => bind.visible_variables(),
             Some(GraphPatternNotTriples::InlineData(values)) => values.visible_variables(),
+            Some(GraphPatternNotTriples::IncludeClause(include)) => include
+                .definition()
+                .and_then(|definition| definition.group_graph_pattern())
+                .map(|ggp| group_bound_variables(&ggp))
+                .unwrap_or_default(),
             Some(GraphPatternNotTriples::GraphGraphPattern(graph)) => graph
                 .syntax()
                 .children()

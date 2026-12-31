@@ -318,3 +318,74 @@ fn order_key(condition: &SyntaxNode) -> Option<OrderKey> {
         None => Some(OrderKey::Expression(first)),
     }
 }
+
+#[cfg(test)]
+mod test {
+    use crate::server::message_handler::diagnostic::{
+        disjoint_minus, filter_defeats_optional, invalid_bind_variable,
+        invalid_projection_variable,
+        test_utils::{range_of, run, run_scoped},
+        unbound_bind_variable, unbound_filter_variable, unbound_group_by_expression_variable,
+        unbound_group_by_variable, unbound_having_variable, unbound_order_by_expression_variable,
+        unbound_order_by_variable, unbound_select_expression_variable, unbound_select_variable,
+    };
+    use pretty_assertions::assert_eq;
+
+    /// The codes of all variable diagnostics for `text`.
+    fn codes(text: &str) -> Vec<String> {
+        [
+            run(disjoint_minus::diagnostics, text),
+            run(filter_defeats_optional::diagnostics, text),
+            run(invalid_bind_variable::diagnostics, text),
+            run(unbound_bind_variable::diagnostics, text),
+            run(unbound_filter_variable::diagnostics, text),
+            run_scoped(unbound_group_by_variable::diagnostics, text),
+            run_scoped(unbound_group_by_expression_variable::diagnostics, text),
+            run_scoped(unbound_having_variable::diagnostics, text),
+            run_scoped(unbound_order_by_variable::diagnostics, text),
+            run_scoped(unbound_order_by_expression_variable::diagnostics, text),
+            run_scoped(unbound_select_expression_variable::diagnostics, text),
+            run_scoped(unbound_select_variable::diagnostics, text),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|diagnostic| format!("{:?}", diagnostic.code.expect("should have a code")))
+        .collect()
+    }
+
+    #[test]
+    fn include_binds_variables() {
+        for query in [
+            "SELECT * { { SELECT ?n { INCLUDE %a } } }",
+            "SELECT ?m { { SELECT (?n AS ?m) { INCLUDE %a } } }",
+            "SELECT * { { SELECT ?n { INCLUDE %a } ORDER BY ?n STR(?n) } }",
+            "SELECT * { { SELECT ?n { INCLUDE %a } GROUP BY ?n STR(?n) HAVING (?n > 1) } }",
+            "SELECT * { { SELECT ?n { INCLUDE %a } } FILTER(?n > 1) }",
+            "SELECT * { { SELECT ?n { INCLUDE %a } } BIND(?n + 1 AS ?m) }",
+            "SELECT * { { SELECT ?n { INCLUDE %a } } OPTIONAL { ?s ?p ?n } FILTER(?n > 1) }",
+            "SELECT * { ?s ?p ?n MINUS { { SELECT ?n { INCLUDE %a } } } }",
+        ] {
+            let text = format!("WITH %a AS {{ VALUES ?n {{ 1 2 }} }} {query}");
+            assert_eq!(codes(&text), Vec::<String>::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn variable_missing_in_included_subquery_is_reported() {
+        // NOTE: `%b` only projects ?s of `%a`
+        let text = "WITH %a AS { ?s ?p ?o } WITH %b AS { { SELECT ?s { INCLUDE %a } } } \
+                    SELECT * { { SELECT ?s ?o { INCLUDE %b } } }";
+        let result = run_scoped(unbound_select_variable::diagnostics, text);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].range, range_of(text, "?o", 1));
+    }
+
+    #[test]
+    fn projection_target_bound_by_include_is_reported() {
+        // NOTE: `invalid_projection_variable` only checks the top level query.
+        let text = "WITH %a AS { ?s ?p ?n } SELECT (1 AS ?n) { { SELECT ?n { INCLUDE %a } } }";
+        let result = run(invalid_projection_variable::diagnostics, text);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].range, range_of(text, "?n", 1));
+    }
+}
