@@ -1,7 +1,7 @@
 use ll_sparql_parser::{SyntaxElement, syntax_kind::SyntaxKind};
 use unicode_width::UnicodeWidthStr;
 
-pub const KEYWORDS: [SyntaxKind; 109] = [
+pub const KEYWORDS: [SyntaxKind; 110] = [
     SyntaxKind::BASE,
     SyntaxKind::PREFIX,
     SyntaxKind::SELECT,
@@ -111,6 +111,7 @@ pub const KEYWORDS: [SyntaxKind; 109] = [
     SyntaxKind::WITH,
     SyntaxKind::USING,
     SyntaxKind::CREATE,
+    SyntaxKind::INCLUDE,
 ];
 
 pub(super) fn subtree_width(element: &SyntaxElement) -> usize {
