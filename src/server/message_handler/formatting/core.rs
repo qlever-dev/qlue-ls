@@ -699,6 +699,7 @@ impl<'a> Walker<'a> {
             | SyntaxKind::DescribeQuery
             | SyntaxKind::AskQuery
             | SyntaxKind::TriplesBlock
+            | SyntaxKind::NamedSubqueryDefinition
                 if node
                     .as_node()
                     .is_some_and(|node| node.prev_sibling().is_some()) =>
